@@ -2296,12 +2296,32 @@ final class AppState: ObservableObject {
                 }
                 let fingerprint = record.summary.fingerprint
 
-                let initialResult = try await codexUsageService.fetchSnapshot(
-                    for: profile,
-                    authJSON: authJSON,
-                    executableURL: executableURL,
-                    expectedIdentity: profile.identity
-                )
+                let initialResult: CodexAccountUsageResult
+                do {
+                    initialResult = try await codexUsageService.fetchSnapshot(
+                        for: profile,
+                        authJSON: authJSON,
+                        executableURL: executableURL,
+                        expectedIdentity: profile.identity
+                    )
+                } catch let rotated as CodexRotatedCredentialError {
+                    // The read failed after Codex had already spent the saved
+                    // refresh token. Keep the new generation, then report the
+                    // failure as usual.
+                    do {
+                        _ = try persistRotatedCodexAuth(
+                            rotated.updatedAuthJSON,
+                            originalAuthJSON: authJSON,
+                            storedRecord: record,
+                            fingerprint: fingerprint,
+                            profile: profile,
+                            origin: .scheduledRefresh
+                        )
+                    } catch {
+                        AppLog.usage.error("Could not keep the rotated Codex login for \(profile.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
+                    throw rotated.failure
+                }
                 let automaticReset = await automaticallyRedeemCodexResetIfNeeded(
                     for: profile,
                     usageResult: initialResult,
@@ -2999,7 +3019,7 @@ final class AppState: ObservableObject {
                     idempotencyKey: idempotencyKey
                 )
             } catch let error as CodexResetRedemptionError {
-                let credentialCollision = try persistRotatedCodexResetAuth(
+                let credentialCollision = try persistRotatedCodexAuth(
                     error.updatedAuthJSON,
                     originalAuthJSON: authJSON,
                     storedRecord: record,
@@ -3027,7 +3047,7 @@ final class AppState: ObservableObject {
             }
             codexResetAttemptStore.completeAttempt(for: profile.id)
 
-            let credentialCollision = try persistRotatedCodexResetAuth(
+            let credentialCollision = try persistRotatedCodexAuth(
                 redemption.updatedAuthJSON,
                 originalAuthJSON: authJSON,
                 storedRecord: record,
@@ -3090,15 +3110,17 @@ final class AppState: ObservableObject {
         updateMenuBarSummary()
     }
 
-    /// Merges a token rotation only into the exact stored/live generation that
-    /// started redemption. A nil return from the stored CAS means another
-    /// capture or CLI login won and must remain untouched.
-    private func persistRotatedCodexResetAuth(
+    /// Saves a generation Codex rotated in an isolated home (a usage read or
+    /// a reset), merging it only into the exact stored and live generation
+    /// that was copied. Returns true when another capture or CLI login won
+    /// the compare-and-swap; that newer login is left untouched.
+    private func persistRotatedCodexAuth(
         _ updatedAuthJSON: Data?,
         originalAuthJSON: Data,
         storedRecord: StoredCredentialRecord,
         fingerprint: String,
-        profile: AccountProfile
+        profile: AccountProfile,
+        origin: AuthChangeOrigin = .manualCapture
     ) throws -> Bool {
         guard let updatedAuthJSON, updatedAuthJSON != originalAuthJSON else {
             return false
@@ -3118,7 +3140,7 @@ final class AppState: ObservableObject {
                updatedAuthJSON,
                ifCredentialFingerprintMatches: fingerprint
            ) {
-            _ = try reconcileLiveCredentials(provider: .codex, origin: .manualCapture)
+            _ = try reconcileLiveCredentials(provider: .codex, origin: origin)
         }
         return false
     }
@@ -3950,8 +3972,9 @@ final class AppState: ObservableObject {
         }
 
         // Snapshot the outgoing Codex account's usage while auth.json still
-        // belongs to it — Codex has no inactive polling, so this is how it
-        // keeps its own last-known reading once it goes inactive.
+        // belongs to it. Saved accounts are read live in isolation, but when
+        // that read fails this local reading is the outgoing account's
+        // last-known fallback.
         if !liveAlreadyTargetsProfile,
            profile.provider == .codex,
            let outgoing = activeProfile(for: .codex),
@@ -4334,6 +4357,19 @@ final class AppState: ObservableObject {
             case .requiresLogin(let reason):
                 return .requiresLogin(reason: reason)
             case .temporarilyUnavailable(let reason):
+                return .temporarilyUnavailable(reason: reason)
+            case .temporarilyUnavailableAfterRotation(let reason, let updatedAuthJSON):
+                // Keep the generation Codex already rotated; the saved copy
+                // now holds a spent refresh token. A newer saved login wins.
+                if let updatedRecord = try cliSwitcher.replaceStoredCodexAuthJSON(
+                    updatedAuthJSON,
+                    for: profile.id,
+                    using: storedRecord,
+                    ifSnapshotFingerprintMatches: storedRecord.summary.fingerprint
+                ) {
+                    storedCredentialWorkflow.markLoaded(updatedRecord, for: profile.id)
+                    cacheStoredCredentialSummary(updatedRecord, for: profile)
+                }
                 return .temporarilyUnavailable(reason: reason)
             case .ready(let updatedAuthJSON):
                 guard let updatedRecord = try cliSwitcher.replaceStoredCodexAuthJSON(
@@ -6302,7 +6338,8 @@ final class AppState: ObservableObject {
         // `codex login` launched while another account is signed in runs
         // against that existing session instead of starting a new login.
         // Capture the active account first (so its credentials survive as a
-        // restorable snapshot), then log the terminal out before logging in.
+        // restorable snapshot), then remove the local file before logging in.
+        // Never `codex logout`: it revokes the snapshot just captured.
         let hasExistingSession = profile.provider == .codex && cliSwitcher.validateActiveLogin(provider: .codex)
         // A non-activating login must be able to restore the previous account
         // afterward, so capture it first for both providers. Codex is already

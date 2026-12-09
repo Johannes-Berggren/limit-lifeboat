@@ -7,6 +7,10 @@ public enum CodexAuthPreflightResult: Equatable, Sendable {
     case requiresLogin(reason: String)
     /// Verification could not finish, but the credentials were not rejected.
     case temporarilyUnavailable(reason: String)
+    /// Verification could not finish after Codex had already rotated the
+    /// saved login. Its refresh tokens are single use, so the caller keeps
+    /// `updatedAuthJSON` and otherwise treats this as `temporarilyUnavailable`.
+    case temporarilyUnavailableAfterRotation(reason: String, updatedAuthJSON: Data)
 }
 
 enum CodexAppServerRefreshOutcome: Equatable, Sendable {
@@ -82,6 +86,17 @@ public struct CodexAuthPreflightService {
         case .requiresLogin(let reason):
             return .requiresLogin(reason: reason)
         case .unavailable(let reason):
+            // A timeout can land after Codex already rotated the token.
+            if let rotated = CodexIsolatedAuth.rotated(
+                at: authURL,
+                original: authJSON,
+                expectedIdentity: expectedIdentity
+            ) {
+                return .temporarilyUnavailableAfterRotation(
+                    reason: reason,
+                    updatedAuthJSON: rotated
+                )
+            }
             return .temporarilyUnavailable(reason: reason)
         case .success(let accountEmail):
             returnedAccountEmail = accountEmail
@@ -93,7 +108,7 @@ public struct CodexAuthPreflightService {
         } catch {
             return .temporarilyUnavailable(reason: "Codex refreshed the account but did not return readable credentials.")
         }
-        guard Self.hasSubscriptionTokens(updated) else {
+        guard CodexIsolatedAuth.hasSubscriptionTokens(updated) else {
             return .requiresLogin(reason: "The saved Codex account no longer contains a ChatGPT login.")
         }
 
@@ -117,15 +132,6 @@ public struct CodexAuthPreflightService {
         return .ready(updatedAuthJSON: updated)
     }
 
-    private static func hasSubscriptionTokens(_ data: Data) -> Bool {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = object["tokens"] as? [String: Any],
-              let accessToken = tokens["access_token"] as? String,
-              let refreshToken = tokens["refresh_token"] as? String else {
-            return false
-        }
-        return !accessToken.isEmpty && !refreshToken.isEmpty
-    }
 }
 
 final class CodexAppServerResponseAccumulator: @unchecked Sendable {
