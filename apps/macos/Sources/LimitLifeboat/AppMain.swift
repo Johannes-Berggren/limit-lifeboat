@@ -218,6 +218,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        if actionIdentifier == NotificationSwitchAction.renewActionID,
+           action == NotificationSwitchAction.renewActionValue,
+           let profileID = targetRaw.flatMap(UUID.init) {
+            if state?.performNotificationRenew(profileID: profileID) == true {
+                menuBarController?.showPopover()
+            }
+            return
+        }
+
         if actionIdentifier == NotificationSwitchAction.actionID,
            action == NotificationSwitchAction.actionValue,
            let provider {

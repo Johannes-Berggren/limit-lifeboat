@@ -838,6 +838,41 @@ final class AppState: ObservableObject {
         updateMenuBarSummary()
     }
 
+    /// A clicked "Renew" on a "saved login stopped working" notification. The
+    /// notification may be hours old, so the click follows the account's row
+    /// as it is now (see NotificationRenewResolver). Returns true when the user
+    /// has to act in the menu, which the caller then opens.
+    func performNotificationRenew(profileID: UUID) -> Bool {
+        let profile = profiles.first(where: { $0.id == profileID })
+        let rowActions = profile.map { profile in
+            accountSessionEvaluation(for: profile).rowMessages.map(\.action)
+        } ?? []
+        let resolution = NotificationRenewResolver.resolve(
+            profileExists: profile != nil,
+            isActiveCLI: profile?.isActiveCLI ?? false,
+            rowActions: rowActions
+        )
+        switch resolution {
+        case .renew(let activate):
+            guard let profile else { return true }
+            // When the login cannot start, the reason is in the menu.
+            return !beginCLILogin(
+                for: profile,
+                activateAfterLogin: activate,
+                notifiesOnLaunchFailure: true
+            )
+        case .showAccount:
+            return true
+        case .noLongerNeeded:
+            usageAlertController.handleNotificationSwitchOutcome(
+                title: "Renew no longer needed",
+                body: profile.map { "\($0.label) works again or was already renewed." }
+                    ?? "That account is no longer saved in Limit Lifeboat."
+            )
+            return false
+        }
+    }
+
     func performNotificationSwitch(provider: Provider, embeddedTargetID: UUID?) async {
         let candidates = switchCandidates(for: provider)
         let currentAdvice = switchAdvisor.advise(
@@ -6275,14 +6310,24 @@ final class AppState: ObservableObject {
         statusMessage = "Copied the Codex server restart command. Run it in Terminal when your running work can be interrupted."
     }
 
-    func beginCLILogin(for profile: AccountProfile, activateAfterLogin: Bool = true) {
+    /// Starts a login in Terminal. Returns false when it could not start; the
+    /// reason is then in `statusMessage`. With `notifiesOnLaunchFailure`, a
+    /// launch that fails after that point is also reported by notification,
+    /// for callers (a notification button) whose user is not looking at the
+    /// menu.
+    @discardableResult
+    func beginCLILogin(
+        for profile: AccountProfile,
+        activateAfterLogin: Bool = true,
+        notifiesOnLaunchFailure: Bool = false
+    ) -> Bool {
         if profile.provider == .claude,
            !validateClaudeNativeConfiguration() {
-            return
+            return false
         }
         guard let mutationOwner = beginCredentialMutation(for: profile.provider) else {
             statusMessage = "A \(profile.provider.displayName) credential operation is already in progress."
-            return
+            return false
         }
         if profile.provider == .claude {
             pendingClaudeLoginCompletion = nil
@@ -6321,17 +6366,25 @@ final class AppState: ObservableObject {
                 counts: counter.snapshot
             )
             if !started {
+                let detail = self.statusMessage.isEmpty ? "Login could not start. Try again from this account." : self.statusMessage
                 self.setConnectionStage(
                     for: profile.provider,
                     stage: .failed,
-                    detail: self.statusMessage.isEmpty ? "Login could not start. Try again from this account." : self.statusMessage
+                    detail: detail
                 )
+                if notifiesOnLaunchFailure {
+                    self.usageAlertController.handleNotificationSwitchOutcome(
+                        title: "Could not renew \(profile.label)",
+                        body: detail
+                    )
+                }
                 self.finishCredentialMutation(
                     for: profile.provider,
                     owner: mutationOwner
                 )
             }
         }
+        return true
     }
 
     private struct RevalidatedLoginRequest {
