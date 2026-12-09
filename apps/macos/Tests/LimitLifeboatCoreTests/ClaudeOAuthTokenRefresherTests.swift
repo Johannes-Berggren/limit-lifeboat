@@ -176,19 +176,180 @@ final class ClaudeOAuthTokenRefresherTests: XCTestCase {
         await assertMalformedResponse(from: httpClient)
     }
 
-    func testRejectsNonpositiveOrNonnumericDurations() async throws {
+    func testUnreadableLifetimesKeepTheRotatedTokens() async throws {
+        // The server has already spent the old refresh token when it answers,
+        // so an odd lifetime must never throw the new tokens away.
+        let fixedExpiry = Date(timeIntervalSince1970: 1_783_500_000)
         for body in [
-            #"{"access_token":"new-access","expires_in":0}"#,
-            #"{"access_token":"new-access","expires_in":-1}"#,
-            #"{"access_token":"new-access","expires_in":true}"#,
-            #"{"access_token":"new-access","expires_in":"3600"}"#,
-            #"{"access_token":"new-access","expires_in":1e308}"#,
-            #"{"access_token":"new-access","expires_in":3600,"refresh_token_expires_in":0}"#
+            #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":0}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":-1}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":true}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":"soon"}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":1e308}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","refresh_token_expires_in":0}"#,
+            #"{"access_token":"new-access","refresh_token":"new-refresh","refresh_token_expires_in":"never"}"#
         ] {
             let httpClient = MockHTTPClient()
             httpClient.stub(status: 200, bodyText: body)
-            await assertMalformedResponse(from: httpClient)
+            let refreshed = try await ClaudeOAuthTokenRefresher(httpClient: httpClient).refresh(
+                try makeCredentials(extraFields: [
+                    "refreshTokenExpiresAt": Int64(fixedExpiry.timeIntervalSince1970 * 1000)
+                ]),
+                now: now
+            )
+
+            XCTAssertEqual(refreshed.accessToken, "new-access", body)
+            XCTAssertEqual(refreshed.refreshToken, "new-refresh", body)
+            XCTAssertNil(refreshed.expiresAt, body)
+            XCTAssertEqual(refreshed.refreshTokenExpiresAt, fixedExpiry, body)
         }
+    }
+
+    func testReadsLifetimesSentAsNumericStrings() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(
+            status: 200,
+            bodyText: #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":"3600","refresh_token_expires_in":" 7200 "}"#
+        )
+
+        let refreshed = try await ClaudeOAuthTokenRefresher(httpClient: httpClient)
+            .refresh(try makeCredentials(), now: now)
+
+        XCTAssertEqual(refreshed.expiresAt, now.addingTimeInterval(3_600))
+        XCTAssertEqual(refreshed.refreshTokenExpiresAt, now.addingTimeInterval(7_200))
+    }
+
+    func testTokenExchangeWaitsLongerThanUsageReads() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(status: 200, bodyText: #"{"access_token":"new-access","expires_in":60}"#)
+
+        _ = try await ClaudeOAuthTokenRefresher(httpClient: httpClient)
+            .refresh(try makeCredentials(), now: now)
+
+        XCTAssertEqual(
+            httpClient.requests.first?.timeoutInterval,
+            ClaudeOAuthTokenRefresher.tokenExchangeTimeout
+        )
+        XCTAssertGreaterThanOrEqual(ClaudeOAuthTokenRefresher.tokenExchangeTimeout, 60)
+    }
+
+    func testRetriesOnceAtOnceWhenTheAnswerIsLost() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(error: URLError(.timedOut))
+        httpClient.stub(
+            status: 200,
+            bodyText: #"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#
+        )
+        var retryChecks = 0
+        let refresher = ClaudeOAuthTokenRefresher(httpClient: httpClient, retryDelayNanoseconds: 0)
+
+        let refreshed = try await refresher.refresh(
+            try makeCredentials(),
+            now: now,
+            beforeRetry: { retryChecks += 1 }
+        )
+
+        XCTAssertEqual(refreshed.refreshToken, "new-refresh")
+        XCTAssertEqual(httpClient.requests.count, 2)
+        XCTAssertGreaterThan(retryChecks, 0)
+        // The retry repeats the same exchange with the same refresh token.
+        let bodies = try httpClient.requests.map {
+            try XCTUnwrap(
+                try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any]
+            )["refresh_token"] as? String
+        }
+        XCTAssertEqual(bodies, ["old-refresh", "old-refresh"])
+    }
+
+    func testRetriesOnceAfterAGatewayError() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(status: 504, bodyText: "upstream timed out")
+        httpClient.stub(status: 200, bodyText: #"{"access_token":"new-access","expires_in":3600}"#)
+
+        let refreshed = try await ClaudeOAuthTokenRefresher(
+            httpClient: httpClient,
+            retryDelayNanoseconds: 0
+        ).refresh(try makeCredentials(), now: now)
+
+        XCTAssertEqual(refreshed.accessToken, "new-access")
+        XCTAssertEqual(httpClient.requests.count, 2)
+    }
+
+    func testRetrySpentTokenIsReportedAsLoginRequired() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(error: URLError(.networkConnectionLost))
+        httpClient.stub(status: 400, bodyText: #"{"error":"invalid_grant"}"#)
+
+        do {
+            _ = try await ClaudeOAuthTokenRefresher(
+                httpClient: httpClient,
+                retryDelayNanoseconds: 0
+            ).refresh(try makeCredentials(), now: now)
+            XCTFail("Expected the retried exchange to be rejected")
+        } catch let error as ClaudeOAuthError {
+            XCTAssertTrue(error.requiresLogin)
+        }
+        XCTAssertEqual(httpClient.requests.count, 2)
+    }
+
+    func testRetriesAtMostOnce() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(error: URLError(.timedOut))
+        httpClient.stub(error: URLError(.timedOut))
+        httpClient.stub(status: 200, bodyText: #"{"access_token":"never-reached"}"#)
+
+        do {
+            _ = try await ClaudeOAuthTokenRefresher(
+                httpClient: httpClient,
+                retryDelayNanoseconds: 0
+            ).refresh(try makeCredentials(), now: now)
+            XCTFail("Expected a network failure")
+        } catch let error as ClaudeOAuthError {
+            guard case .network = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(httpClient.requests.count, 2)
+    }
+
+    func testNoRetryWhenTheCallerNoLongerOwnsTheCredential() async throws {
+        struct LeaseLost: Error {}
+        let httpClient = MockHTTPClient()
+        httpClient.stub(error: URLError(.timedOut))
+        httpClient.stub(status: 200, bodyText: #"{"access_token":"never-reached"}"#)
+
+        do {
+            _ = try await ClaudeOAuthTokenRefresher(
+                httpClient: httpClient,
+                retryDelayNanoseconds: 0
+            ).refresh(
+                try makeCredentials(),
+                now: now,
+                beforeRetry: { throw LeaseLost() }
+            )
+            XCTFail("Expected the original network failure")
+        } catch let error as ClaudeOAuthError {
+            guard case .network = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(httpClient.requests.count, 1)
+    }
+
+    func testDoesNotRetryAnAnsweredRejection() async throws {
+        let httpClient = MockHTTPClient()
+        httpClient.stub(status: 500, bodyText: "internal error")
+        httpClient.stub(status: 200, bodyText: #"{"access_token":"never-reached"}"#)
+
+        do {
+            _ = try await ClaudeOAuthTokenRefresher(
+                httpClient: httpClient,
+                retryDelayNanoseconds: 0
+            ).refresh(try makeCredentials(), now: now)
+            XCTFail("Expected the rejection")
+        } catch let error as ClaudeOAuthError {
+            guard case .refreshRejected(let status, _) = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertEqual(status, 500)
+        }
+        XCTAssertEqual(httpClient.requests.count, 1)
     }
 
     func testThrowsRefreshRejectedWithStatusAndBody() async throws {

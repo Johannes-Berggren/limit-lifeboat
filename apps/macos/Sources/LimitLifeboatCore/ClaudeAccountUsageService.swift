@@ -2526,7 +2526,14 @@ public struct ClaudeAccountUsageService {
         }
         let refreshed: ClaudeOAuthCredentials
         do {
-            refreshed = try await refresher.refresh(stale, now: now)
+            // A lost answer is retried once inside the refresher, but only
+            // while this workflow still holds the lock that authorized the
+            // exchange.
+            refreshed = try await refresher.refresh(
+                stale,
+                now: now,
+                beforeRetry: { try lease.validate() }
+            )
         } catch let refreshError {
             if preparedRecoveryRecordIsDurable,
                let recoveryStore,

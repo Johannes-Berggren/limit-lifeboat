@@ -1596,7 +1596,7 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
         let http = ScriptedHTTPClient(responses: [(usageJSON, 200)])
         let service = ClaudeAccountUsageService(
             apiClient: ClaudeUsageAPIClient(httpClient: http),
-            refresher: ClaudeOAuthTokenRefresher(httpClient: http),
+            refresher: ClaudeOAuthTokenRefresher(httpClient: http, retryDelayNanoseconds: 0),
             credentials: store,
             refreshCoordinator: coordinator,
             recoveryStore: recoveryStore
@@ -2920,7 +2920,7 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
         }
     }
 
-    func testNetworkRefreshFailureClearsPreparedRecordBeforeRelaunchRetry() async throws {
+    func testLostTokenAnswerIsRetriedWithinTheSameExchange() async throws {
         let store = FakeCredentialProvider()
         store.stored[profile.id] = makeCredentials(
             accessToken: "stale",
@@ -2934,27 +2934,6 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
         ])
         http.nextError = URLError(.networkConnectionLost)
 
-        do {
-            _ = try await makeService(
-                http: http,
-                credentials: store,
-                recoveryStore: recoveryStore
-            ).fetchSnapshot(
-                for: profile,
-                isActiveCLI: false,
-                now: now,
-                rotationIntent: .userRetry
-            )
-            XCTFail("Expected the first network attempt to fail")
-        } catch let error as ClaudeAccountUsageFetchError {
-            guard case .refreshFailed = error else {
-                return XCTFail("Expected refreshFailed, got \(error)")
-            }
-        }
-
-        XCTAssertTrue(recoveryStore.records.isEmpty)
-        XCTAssertEqual(store.stored[profile.id]?.accessToken, "stale")
-
         _ = try await makeService(
             http: http,
             credentials: store,
@@ -2966,12 +2945,70 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
             rotationIntent: .userRetry
         )
 
+        // The answer that went missing is asked for again at once, under the
+        // same lock, instead of replaying the spent token a cycle later.
         XCTAssertEqual(store.stored[profile.id]?.accessToken, "fresh")
         XCTAssertTrue(recoveryStore.records.isEmpty)
         XCTAssertEqual(
             http.requests.filter { $0.url == ClaudeOAuthConstants.tokenEndpoint }.count,
             2
         )
+    }
+
+    func testNetworkRefreshFailureClearsPreparedRecordBeforeRelaunchRetry() async throws {
+        let store = FakeCredentialProvider()
+        store.stored[profile.id] = makeCredentials(
+            accessToken: "stale",
+            refreshToken: "refresh-1",
+            expiresAt: now.addingTimeInterval(-60)
+        )
+        let recoveryStore = FakeClaudeRotationRecoveryStore()
+        // Both the exchange and its immediate retry fail on the network.
+        let offline = ScriptedHTTPClient(responses: [])
+        offline.nextError = URLError(.networkConnectionLost)
+
+        do {
+            _ = try await makeService(
+                http: offline,
+                credentials: store,
+                recoveryStore: recoveryStore
+            ).fetchSnapshot(
+                for: profile,
+                isActiveCLI: false,
+                now: now,
+                rotationIntent: .userRetry
+            )
+            XCTFail("Expected the network attempts to fail")
+        } catch let error as ClaudeAccountUsageFetchError {
+            guard case .refreshFailed = error else {
+                return XCTFail("Expected refreshFailed, got \(error)")
+            }
+        }
+
+        XCTAssertTrue(recoveryStore.records.isEmpty)
+        XCTAssertEqual(store.stored[profile.id]?.accessToken, "stale")
+        XCTAssertEqual(
+            offline.requests.filter { $0.url == ClaudeOAuthConstants.tokenEndpoint }.count,
+            2
+        )
+
+        let online = ScriptedHTTPClient(responses: [
+            (refreshJSON(accessToken: "fresh"), 200),
+            (usageJSON, 200)
+        ])
+        _ = try await makeService(
+            http: online,
+            credentials: store,
+            recoveryStore: recoveryStore
+        ).fetchSnapshot(
+            for: profile,
+            isActiveCLI: false,
+            now: now,
+            rotationIntent: .userRetry
+        )
+
+        XCTAssertEqual(store.stored[profile.id]?.accessToken, "fresh")
+        XCTAssertTrue(recoveryStore.records.isEmpty)
     }
 
     func testFailedPreparedCleanupAfterNetworkFailureRemainsRepairable() async {
@@ -3010,9 +3047,10 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
 
         XCTAssertEqual(recoveryStore.records.first?.phase, .prepared)
         XCTAssertEqual(store.stored[profile.id]?.accessToken, "stale")
+        // The exchange and its single immediate retry, nothing more.
         XCTAssertEqual(
             http.requests.filter { $0.url == ClaudeOAuthConstants.tokenEndpoint }.count,
-            1
+            2
         )
     }
 
@@ -4240,7 +4278,7 @@ final class ClaudeAccountUsageServiceTests: XCTestCase {
         )
         return ClaudeAccountUsageService(
             apiClient: ClaudeUsageAPIClient(httpClient: http),
-            refresher: ClaudeOAuthTokenRefresher(httpClient: http),
+            refresher: ClaudeOAuthTokenRefresher(httpClient: http, retryDelayNanoseconds: 0),
             credentials: credentials,
             refreshCoordinator: ClaudeOAuthRefreshCoordinator(
                 homeDirectory: lockHome,

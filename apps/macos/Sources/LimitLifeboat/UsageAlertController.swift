@@ -251,6 +251,16 @@ final class UsageAlertController {
         )
     }
 
+    /// A saved, inactive login was refused by the provider. Said once per
+    /// refused login, so it can be renewed before the account is needed.
+    func handleSavedLoginRefused(profile: AccountProfile) {
+        postNotification(
+            identifier: "saved-login-refused-\(profile.id.uuidString)",
+            title: "\(profile.label): saved login stopped working",
+            body: "\(profile.provider.displayName) no longer accepts this account's saved login, so Limit Lifeboat can't switch to it. Choose Renew on its row to sign in again; your active account stays active."
+        )
+    }
+
     func handleAutoSwitch(fromLabel: String?, toLabel: String, provider: Provider, reason: String?) {
         var parts: [String] = []
         if let fromLabel {

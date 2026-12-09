@@ -17,7 +17,10 @@ public struct AppEvent: Codable, Equatable, Sendable {
     /// The result of a credential-refresh attempt. Privacy-safe: no token bytes.
     public enum CredentialOutcome: String, Codable, Sendable {
         case success
+        /// Anthropic refused the saved refresh token.
         case invalidGrant
+        /// The login passed its fixed expiry on this Mac; no request was made.
+        case loginExpired
         case refreshFailed
         case unauthorized
         /// Rotation was deliberately withheld (active login idle, or the account

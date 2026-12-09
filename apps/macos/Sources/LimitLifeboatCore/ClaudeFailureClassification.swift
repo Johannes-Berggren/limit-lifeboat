@@ -33,6 +33,11 @@ public enum ClaudeCredentialOutcomePolicy {
                 return outcome
             }
             if let oauth = underlying as? ClaudeOAuthError, oauth.requiresLogin {
+                // Keep the two apart in the log: one is the server refusing a
+                // token, the other is only the clock passing a known date.
+                if case .refreshTokenExpired = oauth {
+                    return .loginExpired
+                }
                 return .invalidGrant
             }
             return .refreshFailed

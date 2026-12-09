@@ -9,9 +9,12 @@ public protocol HTTPClienting: Sendable {
 public struct URLSessionHTTPClient: HTTPClienting {
     private let session: URLSession
 
-    public init() {
+    /// Usage reads stay snappy at 15 seconds. Callers whose request cannot be
+    /// repeated safely, like the single-use OAuth token exchange, pass a longer
+    /// limit so a slow answer is waited for instead of abandoned.
+    public init(timeoutInterval: TimeInterval = 15) {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForRequest = timeoutInterval
         self.session = URLSession(configuration: configuration)
     }
 

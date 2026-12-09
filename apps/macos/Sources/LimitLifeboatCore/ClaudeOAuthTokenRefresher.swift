@@ -85,13 +85,33 @@ public enum ClaudeOAuthError: Error, LocalizedError, CustomStringConvertible, Cu
 /// with only the token fields replaced) so unknown fields survive the write
 /// back to the keychain.
 public struct ClaudeOAuthTokenRefresher: Sendable {
-    private let httpClient: HTTPClienting
+    /// The exchange spends the refresh token the moment the server handles
+    /// it, so giving up early can strand the only copy of its replacement.
+    /// Wait far longer than for a usage read.
+    public static let tokenExchangeTimeout: TimeInterval = 60
 
-    public init(httpClient: HTTPClienting = URLSessionHTTPClient()) {
+    private let httpClient: HTTPClienting
+    private let retryDelayNanoseconds: UInt64
+
+    public init(
+        httpClient: HTTPClienting = URLSessionHTTPClient(
+            timeoutInterval: ClaudeOAuthTokenRefresher.tokenExchangeTimeout
+        ),
+        retryDelayNanoseconds: UInt64 = 1_000_000_000
+    ) {
         self.httpClient = httpClient
+        self.retryDelayNanoseconds = retryDelayNanoseconds
     }
 
-    public func refresh(_ credentials: ClaudeOAuthCredentials, now: Date = Date()) async throws -> ClaudeOAuthCredentials {
+    /// - Parameter beforeRetry: runs before the single retry that follows a
+    ///   lost answer, so a caller can confirm it still owns the credential
+    ///   (its lock, its task). When it throws, no retry is sent and the
+    ///   original failure is reported.
+    public func refresh(
+        _ credentials: ClaudeOAuthCredentials,
+        now: Date = Date(),
+        beforeRetry: (() throws -> Void)? = nil
+    ) async throws -> ClaudeOAuthCredentials {
         guard let refreshToken = Self.nonemptyString(credentials.refreshToken) else {
             throw ClaudeOAuthError.missingRefreshToken
         }
@@ -111,13 +131,9 @@ public struct ClaudeOAuthTokenRefresher: Sendable {
             options: [.sortedKeys]
         )
 
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            (data, response) = try await httpClient.send(request)
-        } catch {
-            throw ClaudeOAuthError.network(error)
-        }
+        request.timeoutInterval = Self.tokenExchangeTimeout
+
+        let (data, response) = try await send(request, beforeRetry: beforeRetry)
 
         guard (200..<300).contains(response.statusCode) else {
             throw ClaudeOAuthError.refreshRejected(
@@ -145,36 +161,22 @@ public struct ClaudeOAuthTokenRefresher: Sendable {
             rotatedRefreshToken = refreshToken
         }
 
-        let expiresAt: Date?
-        if let rawExpiresIn = Self.presentValue(object["expires_in"]) {
-            guard let expires = Self.expirationDate(
-                after: rawExpiresIn,
-                now: now
-            ) else {
-                throw ClaudeOAuthError.malformedResponse
-            }
-            expiresAt = expires
-        } else {
-            // A missing or explicitly null lifetime means "unknown", not
-            // "reuse the already expired timestamp". Removing it also prevents
-            // an immediate second refresh of this newly-issued access token.
-            expiresAt = nil
+        // By now the server has spent the old refresh token, so the tokens in
+        // this answer are the only working copy. A lifetime this code cannot
+        // read must never discard them: it only makes that lifetime unknown.
+        //
+        // A missing, null, or unreadable access lifetime means "unknown", not
+        // "reuse the already expired timestamp". Removing it also prevents an
+        // immediate second refresh of this newly-issued access token.
+        let expiresAt = Self.presentValue(object["expires_in"]).flatMap {
+            Self.expirationDate(after: $0, now: now)
         }
 
-        let refreshTokenExpiresAt: Date?
-        if let rawRefreshExpiresIn = Self.presentValue(object["refresh_token_expires_in"]) {
-            guard let expires = Self.expirationDate(
-                after: rawRefreshExpiresIn,
-                now: now
-            ) else {
-                throw ClaudeOAuthError.malformedResponse
-            }
-            refreshTokenExpiresAt = expires
-        } else {
-            // Claude's fixed login expiry survives responses which do not
-            // repeat refresh_token_expires_in (an omitted key or explicit null).
-            refreshTokenExpiresAt = credentials.refreshTokenExpiresAt
-        }
+        // Claude's fixed login expiry survives answers which do not repeat a
+        // readable refresh_token_expires_in.
+        let refreshTokenExpiresAt = Self.presentValue(object["refresh_token_expires_in"])
+            .flatMap { Self.expirationDate(after: $0, now: now) }
+            ?? credentials.refreshTokenExpiresAt
 
         let updatedRaw = updatedRawClaudeAiOauth(
             from: credentials.rawClaudeAiOauth,
@@ -188,6 +190,52 @@ public struct ClaudeOAuthTokenRefresher: Sendable {
         }
         return updated
     }
+
+    /// Sends the exchange, and once more after a short pause when the answer
+    /// was lost on the way back: a transport failure or a gateway error. The
+    /// server may already have spent the old token, so waiting for a later
+    /// cycle can only replay it into `invalid_grant`; an immediate retry
+    /// recovers whenever the request never arrived or the server tolerates a
+    /// prompt repeat, and is otherwise no worse.
+    private func send(
+        _ request: URLRequest,
+        beforeRetry: (() throws -> Void)?
+    ) async throws -> (Data, HTTPURLResponse) {
+        let firstFailure: ClaudeOAuthError
+        do {
+            let (data, response) = try await httpClient.send(request)
+            guard Self.lostAnswerStatuses.contains(response.statusCode) else {
+                return (data, response)
+            }
+            firstFailure = .refreshRejected(
+                status: response.statusCode,
+                body: String(decoding: data, as: UTF8.self)
+            )
+        } catch {
+            firstFailure = .network(error)
+        }
+
+        do {
+            try Task.checkCancellation()
+            try beforeRetry?()
+            if retryDelayNanoseconds > 0 {
+                try await Task.sleep(nanoseconds: retryDelayNanoseconds)
+            }
+            try beforeRetry?()
+        } catch {
+            throw firstFailure
+        }
+
+        do {
+            return try await httpClient.send(request)
+        } catch {
+            throw ClaudeOAuthError.network(error)
+        }
+    }
+
+    /// Gateway answers that say nothing about whether the server behind them
+    /// handled the exchange.
+    private static let lostAnswerStatuses: Set<Int> = [502, 503, 504]
 
     /// A JSON value that is present and not explicit `null`. An omitted key and
     /// a `null` value both mean "no value" — a non-rotating refresh token or an
@@ -207,11 +255,16 @@ public struct ClaudeOAuthTokenRefresher: Sendable {
     }
 
     private static func expirationDate(after value: Any?, now: Date) -> Date? {
-        guard let number = value as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else {
+        let duration: Double
+        if let number = value as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID() {
+            duration = number.doubleValue
+        } else if let text = value as? String,
+                  let parsed = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            duration = parsed
+        } else {
             return nil
         }
-        let duration = number.doubleValue
         guard duration.isFinite, duration > 0 else { return nil }
         let epochSeconds = now.timeIntervalSince1970 + duration
         let epochMilliseconds = epochSeconds * 1_000

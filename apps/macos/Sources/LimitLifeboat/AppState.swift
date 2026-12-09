@@ -141,6 +141,13 @@ final class AppState: ObservableObject {
     /// recovery would deadlock on the gate the poll itself holds.
     private var pendingScheduledClaudeRecoveries: [UUID] = []
     private let scheduledRotationRecoveryPolicy = ScheduledRotationRecoveryPolicy()
+    /// Saved Claude logins Anthropic has refused, by the generation it
+    /// refused. Persisted so a relaunch neither spends another doomed request
+    /// nor repeats the notification.
+    private var deadClaudeLoginChains = DeadLoginChains(
+        propertyList: UserDefaults.standard.dictionary(forKey: AppState.deadClaudeLoginChainsKey)
+    )
+    private static let deadClaudeLoginChainsKey = "deadClaudeLoginChains"
     /// Cooldown in force after the Anthropic usage API throttled us. Scoped to
     /// the provider, not the profile: a 429 is issued against this caller, so
     /// every Claude account is throttled at once and polling any of them again
@@ -1014,6 +1021,11 @@ final class AppState: ObservableObject {
             if index > 0 {
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
+            // A saved login Anthropic already refused stays "Login expired"
+            // instead of flickering back through a doomed refresh each cycle.
+            if holdRefusedClaudeLogin(profile) {
+                continue
+            }
             let liveElsewhere = claudeAccountIsLiveElsewhere(profile, context: context)
             refreshStates[profile.id] = .refreshing
             let liveContext: AutomaticClaudeUsageLiveContext?
@@ -1085,6 +1097,7 @@ final class AppState: ObservableObject {
                     for: profile,
                     codePath: "background"
                 )
+                noteRefusedClaudeLogin(fetchError, for: profile)
                 let outcome = RefreshOutcomePolicy.outcome(for: fetchError, isActiveCLI: profile.isActiveCLI)
                 if outcome.attemptTUIFallback {
                     clearUsagePaused(for: profile.id)
@@ -1342,6 +1355,60 @@ final class AppState: ObservableObject {
         } catch {
             AppLog.history.error("Could not record credential event for account \(profile.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// Records a saved Claude login Anthropic refused, and tells the user once
+    /// per refused generation, while switching to it can still wait.
+    private func noteRefusedClaudeLogin(
+        _ error: ClaudeAccountUsageFetchError,
+        for profile: AccountProfile
+    ) {
+        guard profile.provider == .claude,
+              !profile.isActiveCLI,
+              ClaudeLoginLossPolicy.serverRejectedChain(error) else {
+            return
+        }
+        let chain = storedCredentialSummaries[profile.id]?.claudeRefreshChainFingerprint
+        guard deadClaudeLoginChains.markDead(profileID: profile.id, chainFingerprint: chain) else {
+            return
+        }
+        persistDeadClaudeLoginChains()
+        usageAlertController.handleSavedLoginRefused(profile: profile)
+    }
+
+    /// Keeps a refused saved login at "Login expired" without another request.
+    /// Returns false once the profile holds a different generation (a new
+    /// login or capture), which also clears the mark.
+    private func holdRefusedClaudeLogin(_ profile: AccountProfile) -> Bool {
+        guard profile.provider == .claude, !profile.isActiveCLI,
+              !deadClaudeLoginChains.isEmpty else {
+            return false
+        }
+        let chain = storedCredentialSummaries[profile.id]?.claudeRefreshChainFingerprint
+        let before = deadClaudeLoginChains
+        let dead = deadClaudeLoginChains.isDead(
+            profileID: profile.id,
+            currentChainFingerprint: chain
+        )
+        if deadClaudeLoginChains != before {
+            persistDeadClaudeLoginChains()
+        }
+        guard dead else { return false }
+        if case .needsLogin = refreshStates[profile.id] {
+            return true
+        }
+        clearUsagePaused(for: profile.id)
+        refreshStates[profile.id] = .needsLogin(
+            reason: "Anthropic no longer accepts this saved Claude login, so it can't be refreshed or switched to."
+        )
+        return true
+    }
+
+    private func persistDeadClaudeLoginChains() {
+        UserDefaults.standard.set(
+            deadClaudeLoginChains.propertyList,
+            forKey: Self.deadClaudeLoginChainsKey
+        )
     }
 
     private func applyClaudeUsageResult(
@@ -3271,6 +3338,10 @@ final class AppState: ObservableObject {
         notifiedUsagePaused.remove(profile.id)
         lastClaudeCredentialOutcome[profile.id] = nil
         warnedSharedAccountProfiles.remove(profile.id)
+        if !deadClaudeLoginChains.isEmpty {
+            deadClaudeLoginChains.forget(profileID: profile.id)
+            persistDeadClaudeLoginChains()
+        }
         usageAlertController.forgetProfile(profile.id)
         persistProfiles()
         saveSnapshots()
@@ -5951,6 +6022,7 @@ final class AppState: ObservableObject {
                     for: profile,
                     codePath: source.credentialCodePath
                 )
+                noteRefusedClaudeLogin(fetchError, for: profile)
                 if case .credentialRepairRequired = fetchError {
                     // Sibling propagation can be the incomplete owner even
                     // when this row initiated the exchange. Surface every

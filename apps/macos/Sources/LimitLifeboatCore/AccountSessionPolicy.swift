@@ -124,10 +124,22 @@ public enum AccountSessionPolicy {
 
         if case .needsLogin(let reason) = refreshState {
             let blocker = "Log in to this account again before switching the CLI to it."
+            var message = loginMessage(wasPreviouslyLinked: wasPreviouslyLinked, reason: reason)
+            // A saved Claude login the server refused can be renewed in place:
+            // the active account stays active while this one signs in again.
+            // That needs a saved copy to replace and an independent chain.
+            if provider == .claude,
+               !isActiveCLI,
+               wasPreviouslyLinked,
+               storedCredentials == .available,
+               !sharesActiveCredentialChain {
+                message.action = .renew
+                message.help += " Renew signs it in again without changing the active account."
+            }
             return AccountSessionEvaluation(
                 manualSwitchEligibility: .blocked(reason: blocker),
                 automaticSwitchEligibility: .blocked(reason: blocker),
-                rowMessages: [loginMessage(wasPreviouslyLinked: wasPreviouslyLinked, reason: reason)]
+                rowMessages: [message]
             )
         }
 
