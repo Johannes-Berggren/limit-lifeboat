@@ -76,6 +76,25 @@ public struct CodexResetRedemptionError: Error, LocalizedError, Equatable, Senda
     }
 }
 
+/// A usage read failed after Codex had already rotated the isolated copy of
+/// the saved login. Codex refresh tokens are single use, so the caller must
+/// keep `updatedAuthJSON` (with the usual fingerprint compare-and-swap) and
+/// then handle `failure` as it would have; dropping it leaves the saved
+/// login holding a spent token.
+public struct CodexRotatedCredentialError: Error, LocalizedError, Equatable, Sendable {
+    public var failure: CodexAccountUsageError
+    public var updatedAuthJSON: Data
+
+    public init(failure: CodexAccountUsageError, updatedAuthJSON: Data) {
+        self.failure = failure
+        self.updatedAuthJSON = updatedAuthJSON
+    }
+
+    public var errorDescription: String? {
+        failure.localizedDescription
+    }
+}
+
 struct CodexRateLimitWindowReading: Equatable, Sendable {
     var name: String
     var usedPercent: Double
@@ -184,7 +203,7 @@ public struct CodexAccountUsageService {
         guard profile.provider == .codex else {
             throw CodexAccountUsageError.unavailable(reason: "Codex usage was requested for a different provider.")
         }
-        guard Self.hasSubscriptionTokens(authJSON) else {
+        guard CodexIsolatedAuth.hasSubscriptionTokens(authJSON) else {
             throw CodexAccountUsageError.requiresLogin(
                 reason: "The saved Codex account has no usable ChatGPT credentials."
             )
@@ -216,6 +235,19 @@ public struct CodexAccountUsageService {
             )
         }
 
+        // Every failure from here on may follow a rotation Codex already made
+        // in the isolated home. Hand that generation back with the failure.
+        func failure(_ error: CodexAccountUsageError) -> Error {
+            guard let rotated = CodexIsolatedAuth.rotated(
+                at: authURL,
+                original: authJSON,
+                expectedIdentity: expectedIdentity
+            ) else {
+                return error
+            }
+            return CodexRotatedCredentialError(failure: error, updatedAuthJSON: rotated)
+        }
+
         var forceRefresh = false
         var successfulResult: (accountEmail: String?, rateLimits: CodexRateLimitReading)?
         while successfulResult == nil {
@@ -235,9 +267,9 @@ public struct CodexAccountUsageService {
                     forceRefresh = true
                     continue
                 }
-                throw CodexAccountUsageError.requiresLogin(reason: reason)
+                throw failure(.requiresLogin(reason: reason))
             case .unavailable(let reason):
-                throw CodexAccountUsageError.unavailable(reason: reason)
+                throw failure(.unavailable(reason: reason))
             }
         }
         let accountEmail = successfulResult?.accountEmail
@@ -255,20 +287,24 @@ public struct CodexAccountUsageService {
                 reason: "Codex returned usage but its refreshed credentials were unreadable."
             )
         }
-        guard Self.hasSubscriptionTokens(updatedAuthJSON) else {
+        guard CodexIsolatedAuth.hasSubscriptionTokens(updatedAuthJSON) else {
             throw CodexAccountUsageError.requiresLogin(
                 reason: "The saved Codex account no longer contains a ChatGPT login."
             )
         }
 
-        return try Self.makeUsageResult(
-            profile: profile,
-            rateLimits: rateLimits,
-            accountEmail: accountEmail,
-            updatedAuthJSON: updatedAuthJSON,
-            expectedIdentity: expectedIdentity,
-            now: now
-        )
+        do {
+            return try Self.makeUsageResult(
+                profile: profile,
+                rateLimits: rateLimits,
+                accountEmail: accountEmail,
+                updatedAuthJSON: updatedAuthJSON,
+                expectedIdentity: expectedIdentity,
+                now: now
+            )
+        } catch let error as CodexAccountUsageError {
+            throw failure(error)
+        }
     }
 
     /// Consumes one earned reset after a fresh, identity-verified usage read.
@@ -289,13 +325,21 @@ public struct CodexAccountUsageService {
         // This verifies the isolated credential against the saved profile
         // before the irreversible consume request is ever sent. It also gives
         // the consume process the newest token generation.
-        let verified = try await fetchSnapshot(
-            for: profile,
-            authJSON: authJSON,
-            executableURL: executableURL,
-            expectedIdentity: expectedIdentity,
-            now: now
-        )
+        let verified: CodexAccountUsageResult
+        do {
+            verified = try await fetchSnapshot(
+                for: profile,
+                authJSON: authJSON,
+                executableURL: executableURL,
+                expectedIdentity: expectedIdentity,
+                now: now
+            )
+        } catch let rotated as CodexRotatedCredentialError {
+            throw CodexResetRedemptionError(
+                failure: rotated.failure,
+                updatedAuthJSON: rotated.updatedAuthJSON
+            )
+        }
 
         let temporaryHome = fileManager.temporaryDirectory
             .appendingPathComponent("limit-lifeboat-codex-reset-\(UUID().uuidString)", isDirectory: true)
@@ -347,7 +391,7 @@ public struct CodexAccountUsageService {
                     updatedAuthJSON: verified.updatedAuthJSON
                 )
             }
-            guard Self.hasSubscriptionTokens(updatedAuthJSON) else {
+            guard CodexIsolatedAuth.hasSubscriptionTokens(updatedAuthJSON) else {
                 throw CodexResetRedemptionError(
                     failure: .requiresLogin(
                         reason: "The saved Codex account no longer contains a ChatGPT login."
@@ -540,15 +584,6 @@ public struct CodexAccountUsageService {
         return formatter.string(from: value as NSDecimalNumber) ?? raw
     }
 
-    private static func hasSubscriptionTokens(_ data: Data) -> Bool {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = object["tokens"] as? [String: Any],
-              let accessToken = tokens["access_token"] as? String,
-              let refreshToken = tokens["refresh_token"] as? String else {
-            return false
-        }
-        return !accessToken.isEmpty && !refreshToken.isEmpty
-    }
 }
 
 final class CodexUsageAppServerResponseAccumulator: @unchecked Sendable {
@@ -1084,5 +1119,41 @@ struct CodexUsageAppServerProcessRunner: CodexUsageAppServerRunning {
         case .success:
             return .unavailable(reason: "Codex returned an unexpected reset response.")
         }
+    }
+}
+
+/// Checks shared by the isolated-home Codex reads (usage and the pre-switch
+/// check), which hand a copy of a saved login to Codex and read it back.
+enum CodexIsolatedAuth {
+    static func hasSubscriptionTokens(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tokens = object["tokens"] as? [String: Any],
+              let accessToken = tokens["access_token"] as? String,
+              let refreshToken = tokens["refresh_token"] as? String else {
+            return false
+        }
+        return !accessToken.isEmpty && !refreshToken.isEmpty
+    }
+
+    /// The isolated auth document, when Codex changed it and it still holds a
+    /// ChatGPT login for the expected account. A generation that decodes as a
+    /// different account is never handed back.
+    static func rotated(
+        at authURL: URL,
+        original: Data,
+        expectedIdentity: AccountIdentity?
+    ) -> Data? {
+        guard let current = try? Data(contentsOf: authURL),
+              current != original,
+              hasSubscriptionTokens(current) else {
+            return nil
+        }
+        if let expectedIdentity {
+            guard let identity = CodexIdentityReader.accountInfo(fromAuthJSON: current)?.identity,
+                  expectedIdentity.matches(identity) else {
+                return nil
+            }
+        }
+        return current
     }
 }

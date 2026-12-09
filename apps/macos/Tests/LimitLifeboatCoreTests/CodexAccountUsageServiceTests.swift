@@ -507,6 +507,94 @@ final class CodexAccountUsageServiceTests: XCTestCase {
         XCTAssertEqual(runner.forceRefreshValues, [false, true])
     }
 
+    /// Codex refresh tokens are single use: a read that fails after Codex
+    /// rotated the isolated copy must hand the new generation back, or the
+    /// saved login is left holding a spent token.
+    func testFailureAfterRotationReturnsTheRotatedLogin() async throws {
+        let rotated = try authJSON(
+            accountID: "acct-1",
+            accessToken: "fresh-access",
+            refreshToken: "fresh-refresh"
+        )
+        let runner = FakeCodexUsageRunner(
+            outcomes: [
+                .requiresLogin(reason: "Access token expired"),
+                .unavailable(reason: "Codex usage read timed out")
+            ],
+            updatedAuthJSON: rotated
+        )
+        let service = CodexAccountUsageService(runner: runner)
+        let profile = AccountProfile(
+            provider: .codex,
+            label: "Codex",
+            identity: AccountIdentity(accountID: "acct-1", source: .codexIDToken)
+        )
+
+        do {
+            _ = try await service.fetchSnapshot(
+                for: profile,
+                authJSON: try authJSON(accountID: "acct-1"),
+                executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+                expectedIdentity: profile.identity
+            )
+            XCTFail("Expected the timeout to surface")
+        } catch let error as CodexRotatedCredentialError {
+            XCTAssertEqual(error.failure, .unavailable(reason: "Codex usage read timed out"))
+            XCTAssertEqual(error.updatedAuthJSON, rotated)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(runner.codexHome).path))
+    }
+
+    func testRotationToADifferentAccountIsNeverReturned() async throws {
+        let runner = FakeCodexUsageRunner(
+            outcome: .unavailable(reason: "Codex usage read timed out"),
+            updatedAuthJSON: try authJSON(accountID: "acct-other", refreshToken: "other-refresh")
+        )
+        let service = CodexAccountUsageService(runner: runner)
+        let profile = AccountProfile(
+            provider: .codex,
+            label: "Codex",
+            identity: AccountIdentity(accountID: "acct-1", source: .codexIDToken)
+        )
+
+        do {
+            _ = try await service.fetchSnapshot(
+                for: profile,
+                authJSON: try authJSON(accountID: "acct-1"),
+                executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+                expectedIdentity: profile.identity
+            )
+            XCTFail("Expected the timeout to surface")
+        } catch let error as CodexAccountUsageError {
+            XCTAssertEqual(error, .unavailable(reason: "Codex usage read timed out"))
+        }
+    }
+
+    func testRedeemResetKeepsARotationFromItsFailedVerifyingRead() async throws {
+        let rotated = try authJSON(accountID: "acct-1", refreshToken: "fresh-refresh")
+        let runner = FakeCodexUsageRunner(
+            outcome: .unavailable(reason: "Codex usage read timed out"),
+            updatedAuthJSON: rotated
+        )
+        let service = CodexAccountUsageService(runner: runner)
+        let profile = AccountProfile(provider: .codex, label: "Codex")
+
+        do {
+            _ = try await service.redeemReset(
+                for: profile,
+                authJSON: try authJSON(accountID: "acct-1"),
+                executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+                expectedIdentity: nil,
+                idempotencyKey: "key-1"
+            )
+            XCTFail("Expected the verifying read to fail")
+        } catch let error as CodexResetRedemptionError {
+            XCTAssertEqual(error.failure, .unavailable(reason: "Codex usage read timed out"))
+            XCTAssertEqual(error.updatedAuthJSON, rotated)
+        }
+        XCTAssertTrue(runner.resetIdempotencyKeys.isEmpty, "Nothing may be consumed after a failed verification")
+    }
+
     func testServerFailureAfterForcedRefreshRemainsRetryable() async throws {
         let runner = FakeCodexUsageRunner(outcomes: [
             .requiresLogin(reason: "Access token expired"),

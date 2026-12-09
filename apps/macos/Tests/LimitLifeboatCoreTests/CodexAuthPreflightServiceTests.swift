@@ -41,6 +41,61 @@ final class CodexAuthPreflightServiceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(runner.codexHome).path))
     }
 
+    func testTimeoutAfterRotationReturnsTheRotatedLogin() async throws {
+        let rotated = try authJSON(accountID: "acct-1", accessToken: "new", refreshToken: "refresh-2")
+        let runner = FakeCodexAppServerRunner(
+            outcome: .unavailable(reason: "Codex account verification timed out."),
+            updatedAuthJSON: rotated
+        )
+        let service = CodexAuthPreflightService(runner: runner)
+
+        let result = await service.preflight(
+            authJSON: try authJSON(accountID: "acct-1"),
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            expectedIdentity: AccountIdentity(accountID: "acct-1", source: .codexIDToken)
+        )
+
+        XCTAssertEqual(
+            result,
+            .temporarilyUnavailableAfterRotation(
+                reason: "Codex account verification timed out.",
+                updatedAuthJSON: rotated
+            )
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(runner.codexHome).path))
+    }
+
+    func testTimeoutWithoutRotationStaysPlainUnavailable() async throws {
+        let runner = FakeCodexAppServerRunner(
+            outcome: .unavailable(reason: "Codex account verification timed out.")
+        )
+        let service = CodexAuthPreflightService(runner: runner)
+
+        let result = await service.preflight(
+            authJSON: try authJSON(accountID: "acct-1"),
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            expectedIdentity: nil
+        )
+
+        XCTAssertEqual(result, .temporarilyUnavailable(reason: "Codex account verification timed out."))
+    }
+
+    func testTimeoutAfterRotationToADifferentAccountReturnsNothing() async throws {
+        let runner = FakeCodexAppServerRunner(
+            outcome: .unavailable(reason: "Codex account verification timed out."),
+            updatedAuthJSON: try authJSON(accountID: "other-account", refreshToken: "refresh-2")
+        )
+        let service = CodexAuthPreflightService(runner: runner)
+
+        let result = await service.preflight(
+            authJSON: try authJSON(accountID: "acct-1"),
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            expectedIdentity: AccountIdentity(accountID: "acct-1", source: .codexIDToken)
+        )
+
+        XCTAssertEqual(result, .temporarilyUnavailable(reason: "Codex account verification timed out."))
+    }
+
     func testIdentityMismatchNeverReturnsRefreshedCredentials() async throws {
         let updated = try authJSON(accountID: "other-account", accessToken: "new", refreshToken: "refresh-2")
         let runner = FakeCodexAppServerRunner(

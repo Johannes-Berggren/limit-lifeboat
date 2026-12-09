@@ -52,14 +52,15 @@ public enum Provider: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 
     /// The command to run in the terminal to start a fresh CLI login.
-    /// Codex multiplexes a single `~/.codex/auth.json`, so when a session
-    /// already exists it must be logged out first or `codex login` runs
-    /// against the existing session instead of starting a new one.
+    /// Codex multiplexes a single `auth.json`, so when a session already
+    /// exists `codex login` would run against it instead of starting a new
+    /// login. The app has already saved that account by the time this runs,
+    /// so the file is only removed locally.
     ///
-    /// The two commands are joined with `;`, not `&&`: `codex logout` can
-    /// exit non-zero (e.g. no session it recognizes, or a changed CLI exit
-    /// code), and with `&&` that would short-circuit and never run
-    /// `codex login` — leaving the terminal looking like it did nothing.
+    /// Never `codex logout`: it revokes the tokens at OpenAI, which kills the
+    /// copy the app just saved, so logging in to one account used to sign the
+    /// previous one out for good. The two commands are joined with `;`, not
+    /// `&&`, so a failed removal still leaves the login running.
     public func terminalLoginCommand(
         hasExistingSession: Bool,
         exitWhenDone: Bool = false
@@ -69,7 +70,9 @@ public enum Provider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .claude:
             command = loginCommand
         case .codex:
-            command = hasExistingSession ? "\(commandName) logout; \(commandName) login" : loginCommand
+            command = hasExistingSession
+                ? "rm -f \"${CODEX_HOME:-$HOME/.codex}/auth.json\"; \(loginCommand)"
+                : loginCommand
         }
         return exitWhenDone ? "\(command); exit" : command
     }

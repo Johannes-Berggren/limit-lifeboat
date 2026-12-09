@@ -99,12 +99,26 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(Provider.codex.loginCommand, "codex login")
     }
 
-    func testCodexTerminalLoginLogsOutFirstWhenSessionExists() {
+    func testCodexTerminalLoginClearsTheLocalSessionFirstWhenOneExists() {
         XCTAssertEqual(Provider.codex.terminalLoginCommand(hasExistingSession: false), "codex login")
         XCTAssertEqual(
             Provider.codex.terminalLoginCommand(hasExistingSession: true),
-            "codex logout; codex login"
+            #"rm -f "${CODEX_HOME:-$HOME/.codex}/auth.json"; codex login"#
         )
+    }
+
+    /// `codex logout` revokes the tokens at OpenAI, which would kill the copy
+    /// of the previous account the app saved just before the login.
+    func testCodexTerminalLoginNeverRevokesTheSavedAccount() {
+        for hasExistingSession in [false, true] {
+            for exitWhenDone in [false, true] {
+                let command = Provider.codex.terminalLoginCommand(
+                    hasExistingSession: hasExistingSession,
+                    exitWhenDone: exitWhenDone
+                )
+                XCTAssertFalse(command.contains("logout"), command)
+            }
+        }
     }
 
     func testClaudeTerminalLoginIsUnaffectedByExistingSession() {
@@ -119,7 +133,7 @@ final class ModelsTests: XCTestCase {
         )
         XCTAssertEqual(
             Provider.codex.terminalLoginCommand(hasExistingSession: true, exitWhenDone: true),
-            "codex logout; codex login; exit"
+            #"rm -f "${CODEX_HOME:-$HOME/.codex}/auth.json"; codex login; exit"#
         )
         XCTAssertEqual(
             Provider.codex.terminalLoginCommand(hasExistingSession: false),
