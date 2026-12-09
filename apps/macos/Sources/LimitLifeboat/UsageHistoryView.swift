@@ -94,7 +94,9 @@ struct UsageHistoryChartView: View {
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
-                                        Text(UsagePercent.text(value.usedPercent))
+                                        // History charts consumption, so it says
+                                        // "used"; live readings say "left".
+                                        Text("\(UsagePercent.text(value.usedPercent)) used")
                                             .font(.caption.monospacedDigit().weight(.semibold))
                                     }
                                 }

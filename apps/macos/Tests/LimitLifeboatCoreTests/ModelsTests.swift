@@ -589,6 +589,19 @@ final class ModelsTests: XCTestCase {
         XCTAssertNil(FlexibleISO8601.date(from: "not a date"))
     }
 
+    /// Every surface states a limit as what is left. It is derived from the
+    /// rounded used share so "used" and "left" always add up to 100, and it
+    /// never goes below 0 or above 100.
+    func testUsagePercentLeftComplementsTheRoundedUsedShare() {
+        XCTAssertEqual(UsagePercent.left(usedPercent: 85), 15)
+        XCTAssertEqual(UsagePercent.left(usedPercent: 72.5), 27)
+        XCTAssertEqual(UsagePercent.left(usedPercent: 72.5) + UsagePercent.rounded(72.5), 100)
+        XCTAssertEqual(UsagePercent.left(usedPercent: 120), 0)
+        XCTAssertEqual(UsagePercent.left(usedPercent: -3), 100)
+        XCTAssertEqual(UsagePercent.leftValue(usedPercent: 85), "15%")
+        XCTAssertEqual(UsagePercent.leftText(usedPercent: 85), "15% left")
+    }
+
     func testDurationPhraseShortRoundsUpThroughTiers() {
         XCTAssertEqual(DurationPhrase.short(0), "1m")
         XCTAssertEqual(DurationPhrase.short(-30), "1m")

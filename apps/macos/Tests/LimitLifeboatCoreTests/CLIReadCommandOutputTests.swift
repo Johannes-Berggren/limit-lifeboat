@@ -40,7 +40,7 @@ final class CLIReadCommandOutputTests: XCTestCase {
         let text = try CLIReadCommandOutput.render(.status, report: report(), json: false, now: now)
         XCTAssertEqual(text, """
         * [claude] Work (work@example.com)
-              Session (5h): 85% used [warning]
+              Session (5h): 15% left [warning]
               $12.50 of $50 extra usage this month
               updated 5m ago via usage API
           [claude] Spare

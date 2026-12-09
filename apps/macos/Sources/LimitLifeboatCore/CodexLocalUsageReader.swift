@@ -199,7 +199,7 @@ public struct CodexLocalUsageReader {
     }
 
     private func message(for limit: CodexRateLimit, event: RateLimitEvent) -> String {
-        var parts = ["Codex CLI reports \(UsagePercent.text(limit.usedPercent)) used"]
+        var parts = ["Codex CLI reports \(UsagePercent.leftText(usedPercent: limit.usedPercent))"]
         if let windowMinutes = limit.windowMinutes {
             parts.append("on \(windowLabel(minutes: windowMinutes))")
         }

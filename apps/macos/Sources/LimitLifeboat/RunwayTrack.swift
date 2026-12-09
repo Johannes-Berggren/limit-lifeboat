@@ -1,9 +1,10 @@
 import LimitLifeboatCore
 import SwiftUI
 
-/// A gauge track drawn as the window's own timeline: the usage curve so far,
-/// a dashed line along the current pace, and — when the pace runs the quota
-/// dry before the reset — a quiet red stretch for the time left with nothing.
+/// A gauge track drawn as the window's own timeline: what is left so far,
+/// draining from the top toward the floor like the plain bar, a dashed line
+/// along the current pace, and — when the pace runs the quota dry before the
+/// reset — a quiet red stretch for the time left with nothing.
 struct RunwayTrack: View {
     let runway: UsageRunway
     let tint: Color
@@ -38,8 +39,10 @@ struct RunwayTrack: View {
         // Keep the line's stroke inside the track at 0% and 100%.
         let inset: CGFloat = 1.5
         let plot = rect.insetBy(dx: 0, dy: inset)
+        // The runway's y is the used share; the track shows what is left, so
+        // an unused window sits at the top and an empty one on the floor.
         func point(_ p: UsageRunway.Point) -> CGPoint {
-            CGPoint(x: plot.minX + plot.width * p.x, y: plot.maxY - plot.height * p.y)
+            CGPoint(x: plot.minX + plot.width * p.x, y: plot.minY + plot.height * p.y)
         }
 
         if let dryStart = runway.dryStart {

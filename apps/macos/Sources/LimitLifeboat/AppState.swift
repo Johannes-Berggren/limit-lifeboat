@@ -3138,7 +3138,7 @@ final class AppState: ObservableObject {
             "This asks OpenAI to reset the eligible Codex rate-limit windows and cannot be undone."
         ]
         if let window = snapshots[current.id]?.mostConstrainedWindow {
-            details.append("Current \(window.label.lowercased()) usage is \(UsagePercent.text(window.usedPercent)).")
+            details.append("The \(window.label.lowercased()) limit has \(UsagePercent.leftText(usedPercent: window.usedPercent)).")
         }
         if let expiry = availability.credits?
             .filter({ $0.status == "available" })

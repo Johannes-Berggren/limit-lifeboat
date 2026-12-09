@@ -109,9 +109,9 @@ final class ClaudeCodeUsageParserTests: XCTestCase {
         XCTAssertEqual(snapshot.source, ClaudeCodeUsageReport.source)
         XCTAssertEqual(snapshot.parseConfidence, .high)
         XCTAssertTrue(snapshot.creditStatus?.contains("Usage credits 63% used") == true)
-        XCTAssertTrue(snapshot.message.contains("current session 70%"))
-        XCTAssertTrue(snapshot.message.contains("weekly all models 24%"))
-        XCTAssertTrue(snapshot.message.contains("weekly Fable 26%"))
+        XCTAssertTrue(snapshot.message.contains("current session 30% left"))
+        XCTAssertTrue(snapshot.message.contains("weekly all models 76% left"))
+        XCTAssertTrue(snapshot.message.contains("weekly Fable 74% left"))
 
         // All three rate-limit windows are preserved (credits stay out).
         XCTAssertEqual(snapshot.windows.count, 3)

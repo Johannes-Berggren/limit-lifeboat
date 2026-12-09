@@ -81,6 +81,23 @@ public enum UsagePercent {
     public static func text(_ percent: Double) -> String {
         "\(rounded(percent))%"
     }
+
+    /// What is left of a limit, from its used percentage. Every surface states
+    /// a limit as what is left, because that is what the user decides on.
+    /// Computed from the rounded used share, so the two always add up to 100.
+    public static func left(usedPercent: Double) -> Int {
+        100 - rounded(min(max(usedPercent, 0), 100))
+    }
+
+    /// What is left of a limit as "17%", from its used percentage.
+    public static func leftValue(usedPercent: Double) -> String {
+        "\(left(usedPercent: usedPercent))%"
+    }
+
+    /// What is left of a limit as "17% left", from its used percentage.
+    public static func leftText(usedPercent: Double) -> String {
+        "\(leftValue(usedPercent: usedPercent)) left"
+    }
 }
 
 /// A short absolute local timestamp ("Jul 8, 2026 at 1:49 AM"). Every surface

@@ -243,7 +243,7 @@ enum MenuBarTitleFormatter {
                     string: "\(limit.label) ",
                     attributes: limitLabelAttributes
                 ))
-                title.append(valueString("\(limit.usedPercent)%", riskLevel: limit.riskLevel))
+                title.append(valueString("\(limit.leftPercent)%", riskLevel: limit.riskLevel))
             }
         }
         return title

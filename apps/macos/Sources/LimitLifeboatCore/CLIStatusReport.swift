@@ -177,8 +177,8 @@ public struct CLIUsageWindow: Codable, Equatable, Sendable {
 /// Shows the active account per provider and the window that will block it
 /// first, because that is the only number a one-line surface has room for.
 /// Staleness is marked rather than hidden: a status line that silently keeps
-/// showing 34% while the app has been asleep for six hours is worse than no
-/// status line.
+/// showing 66% left while the app has been asleep for six hours is worse than
+/// no status line.
 public enum CLIStatusLine {
     /// Readings older than this are marked with `?`. Matched to the app's own
     /// stale threshold so both surfaces call the same reading stale.
@@ -210,20 +210,28 @@ public enum CLIStatusLine {
         return segments.isEmpty ? "no active account" : segments.joined(separator: " · ")
     }
 
+    /// Like every other surface, a segment states what is left: "claude 15%
+    /// left!". Both inputs carry the used share.
     private static func segment(for account: CLIAccountStatus, claude: ClaudeStatusLineInput?) -> String? {
         let live = account.provider == Provider.claude.rawValue ? claude?.rateLimitPercent : nil
+        func liveSegment(_ used: Int) -> String {
+            "\(account.provider) \(left(used)) left\(used >= liveWarningPercent ? "!" : "")"
+        }
         guard let reading = account.reading, let percent = reading.mostConstrainedPercent else {
-            return live.map { "\(account.provider) \($0)%\($0 >= liveWarningPercent ? "!" : "")" }
-                ?? "\(account.provider) —"
+            return live.map(liveSegment) ?? "\(account.provider) —"
         }
 
         let isStale = TimeInterval(reading.ageSeconds) > staleAfter
         if isStale, let live {
-            return "\(account.provider) \(live)%\(live >= liveWarningPercent ? "!" : "")"
+            return liveSegment(live)
         }
         let stale = isStale ? "?" : ""
         let alert = (reading.risk == "depleted" || reading.risk == "warning") ? "!" : ""
-        return "\(account.provider) \(percent)%\(alert)\(stale)"
+        return "\(account.provider) \(left(percent)) left\(alert)\(stale)"
+    }
+
+    private static func left(_ usedPercent: Int) -> String {
+        UsagePercent.leftValue(usedPercent: Double(usedPercent))
     }
 
     /// "cache 42m" while warm (time left before it expires), "cache cold

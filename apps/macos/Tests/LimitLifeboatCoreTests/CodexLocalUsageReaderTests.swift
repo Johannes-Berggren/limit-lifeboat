@@ -76,7 +76,7 @@ final class CodexLocalUsageReaderTests: XCTestCase {
         XCTAssertEqual(snapshot.parseConfidence, .high)
         XCTAssertEqual(snapshot.source, "local Codex CLI logs")
         XCTAssertEqual(snapshot.resetDate, Date(timeIntervalSince1970: 1783388580))
-        XCTAssertTrue(snapshot.message.contains("Codex CLI reports 86% used"))
+        XCTAssertTrue(snapshot.message.contains("Codex CLI reports 14% left"))
         XCTAssertTrue(snapshot.message.contains("plan: pro"))
 
         // Both windows are preserved, not just the most-constrained one.

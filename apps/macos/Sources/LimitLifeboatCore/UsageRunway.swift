@@ -3,7 +3,8 @@ import Foundation
 /// The shape of one window's current life, laid out on the window's own
 /// timeline: x runs from the window's start (0) to its reset (1), y from 0%
 /// (0) to 100% used (1). Pure geometry in a unit square so the gauge can
-/// scale it to any size and tests can pin it down without SwiftUI.
+/// scale it to any size and tests can pin it down without SwiftUI. The gauge
+/// draws it upside down, as what is left (see RunwayTrack).
 public struct UsageRunway: Equatable, Sendable {
     public struct Point: Equatable, Sendable {
         public var x: Double
