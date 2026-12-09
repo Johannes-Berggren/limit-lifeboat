@@ -42,6 +42,14 @@ public struct ClaudeOAuthCredentials: Equatable, Sendable {
     public var scopes: [String]
     public var subscriptionType: String?
     public var rateLimitTier: String?
+
+    /// The plan this credential was issued for, as Claude Code records it in
+    /// the item. Unlike `~/.claude.json` it travels with the credential, so it
+    /// separates two organizations of one account whose plans differ.
+    public var planKey: String? {
+        guard subscriptionType != nil || rateLimitTier != nil else { return nil }
+        return "\(subscriptionType ?? "")|\(rateLimitTier ?? "")"
+    }
     /// Present only when the item carries its own client id; refresh calls
     /// fall back to `ClaudeOAuthConstants.clientID` otherwise.
     public var clientID: String?
