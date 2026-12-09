@@ -24,7 +24,7 @@ const faqs = [
   {
     question: "Why does an inactive saved account show an expired login?",
     answer:
-      "Saved credentials can expire on their own, the Keychain can deny background access, or a provider request can fail. A tool showing that account can only report its last successful reading. Limit Lifeboat shows the age of that reading and offers a Log In action rather than presenting stale data as live.",
+      "A saved login can stop working while you are not using it. Its fixed login lifetime can run out, another copy can spend its single-use refresh token first, or the answer to a renewal can be lost after the old token was already used. Limit Lifeboat marks a login Anthropic has refused as Login expired, notifies you once, and offers Renew, which signs that account in again without changing the active one.",
   },
   {
     question: "Why am I logged out every morning?",
@@ -195,10 +195,36 @@ const faqs = [
     <p>
       The right behaviour from a tool here is to say so. Limit Lifeboat keeps the last successful
       reading, shows how old it is, and marks anything over 30 minutes as stale rather than
-      presenting it as current. Recoverable Claude credentials refresh silently; a login that the
-      provider has genuinely rejected surfaces a <strong>Log In</strong> action instead of failing
-      in the background. Reauthenticating that account through the official flow and refreshing the
-      app restores it.
+      presenting it as current. Recoverable Claude credentials refresh silently. A login Anthropic
+      has refused shows <strong>Login expired</strong> with a <strong>Renew</strong> action, and you
+      get one notification the first time it happens, so you find out before you need to switch to
+      it. Renew signs that account in again through the official flow without changing the active
+      account.
+    </p>
+    <h3>Why a saved login can still expire</h3>
+    <p>
+      Every renewal spends the login's single-use refresh token, so a saved login can die for
+      reasons that have nothing to do with how often you use it:
+    </p>
+    <ul>
+      <li>
+        <strong>The fixed lifetime ran out.</strong> A Claude login has a fixed expiry no matter
+        how often it is renewed. Claude Code warns three days before it.
+      </li>
+      <li>
+        <strong>Another copy spent the token.</strong> Two profiles holding the same login, such as
+        two organizations of one Claude account, race each other the same way two sessions do.
+      </li>
+      <li>
+        <strong>The answer to a renewal was lost.</strong> If the connection drops after Anthropic
+        has issued the new token, the old one is already spent and the new one never arrived.
+      </li>
+    </ul>
+    <p>
+      Fewer renewals means fewer chances for any of these. Limit Lifeboat renews an idle account
+      once a day, or when you open its menu, rather than every time the short-lived access token
+      lapses. With automatic switching on it keeps every account ready instead, because an
+      automatic switch cannot renew the account it switches to.
     </p>
     <p>
       More on reading usage accurately in
