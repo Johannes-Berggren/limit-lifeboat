@@ -24,6 +24,11 @@ public enum AccountRefreshState: Equatable, Sendable {
     /// allowed to rotate them (for example a scheduled read or an automatic
     /// switch). A deliberate Retry or manual switch may continue.
     case rotationDeferred(reason: String)
+    /// An inactive account whose access token lapsed while nobody used it.
+    /// Its saved login is renewed at most once a day, so until `nextRefresh`
+    /// (or until the user asks for fresh numbers) the row keeps the last
+    /// reading. Nothing is wrong; a Retry renews it now.
+    case idleRefreshScheduled(nextRefresh: Date)
     /// This profile shares the active Claude refresh-token chain. Refreshing
     /// the inactive copy would strand the live CLI login, so the user must
     /// switch the CLI to this profile before its credentials can be renewed.
@@ -67,6 +72,7 @@ public enum AccountRefreshState: Equatable, Sendable {
              .rateLimited,
              .providerAccessForbidden,
              .rotationDeferred,
+             .idleRefreshScheduled,
              .switchRequired,
              .credentialRepairRequired,
              .authorizationRequired,
@@ -86,7 +92,7 @@ public enum AccountRefreshState: Equatable, Sendable {
         case .readFailed, .rateLimited:
             return true
         case .idle, .refreshing, .ok, .providerAccessForbidden, .rotationDeferred,
-             .switchRequired, .credentialRepairRequired, .authorizationRequired,
+             .idleRefreshScheduled, .switchRequired, .credentialRepairRequired, .authorizationRequired,
              .credentialAccessBlocked, .usagePaused, .needsLogin, .keychainLocked:
             return false
         }

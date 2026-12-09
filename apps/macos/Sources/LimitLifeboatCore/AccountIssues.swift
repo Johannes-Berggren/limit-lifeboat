@@ -71,6 +71,12 @@ public struct AccountIssue: Codable, Equatable, Sendable {
             return issue("provider_access_forbidden", .error, reason)
         case .rotationDeferred(let reason):
             return issue("rotation_deferred", .warning, reason)
+        case .idleRefreshScheduled(let nextRefresh):
+            return issue(
+                "idle_refresh_scheduled", .info,
+                "The account is idle. Its saved login is renewed once a day; the last reading is kept until then.",
+                retryAt: nextRefresh
+            )
         case .switchRequired(let reason):
             return issue("switch_required", .warning, reason)
         case .credentialRepairRequired(let reason):
