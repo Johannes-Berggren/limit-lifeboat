@@ -62,6 +62,17 @@ final class ClaudeCredentialOutcomePolicyTests: XCTestCase {
         XCTAssertEqual(outcome(.refreshFailed(SampleError.boom)), .refreshFailed)
     }
 
+    func testServerRejectionAndLocalExpiryAreRecordedApart() {
+        XCTAssertEqual(
+            outcome(.refreshFailed(
+                ClaudeOAuthError.refreshRejected(status: 400, body: #"{"error":"invalid_grant"}"#)
+            )),
+            .invalidGrant
+        )
+        XCTAssertEqual(outcome(.refreshFailed(ClaudeOAuthError.missingRefreshToken)), .invalidGrant)
+        XCTAssertEqual(outcome(.refreshFailed(ClaudeOAuthError.refreshTokenExpired)), .loginExpired)
+    }
+
     func testRotationDeferredFallsBackWhenNotACoordinatorError() {
         XCTAssertEqual(outcome(.rotationDeferred(SampleError.boom)), .rotationDeferred)
     }

@@ -76,6 +76,48 @@ final class AccountSessionPolicyTests: XCTestCase {
         XCTAssertEqual(evaluation.rowMessages.first?.action, .login)
     }
 
+    func testRefusedSavedClaudeLoginRenewsWithoutSwitching() {
+        let evaluation = evaluate(
+            storedCredentials: .available,
+            refreshState: .needsLogin(reason: "Claude token refresh was rejected."),
+            expiresAt: nil,
+            wasPreviouslyLinked: true
+        )
+
+        XCTAssertEqual(evaluation.rowMessages.first?.text, "Login expired — sign in again")
+        XCTAssertEqual(evaluation.rowMessages.first?.action, .renew)
+        XCTAssertTrue(
+            evaluation.rowMessages.first?.help.contains("without changing the active account") == true
+        )
+        XCTAssertFalse(evaluation.manualSwitchEligibility.isEligible)
+        XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
+    }
+
+    func testRefusedLoginKeepsActivatingLoginWhenRenewingInPlaceIsUnsafe() {
+        // The active account, a shared chain, or no saved copy at all: the
+        // ordinary login, which makes the account active, stays the action.
+        let cases: [(Bool, Bool, StoredCredentialAvailability)] = [
+            (true, false, .available),
+            (false, true, .available),
+            (false, false, .missing)
+        ]
+        for (isActive, shared, stored) in cases {
+            let evaluation = evaluate(
+                storedCredentials: stored,
+                refreshState: .needsLogin(reason: "invalid_grant"),
+                expiresAt: nil,
+                isActiveCLI: isActive,
+                sharesActiveCredentialChain: shared,
+                wasPreviouslyLinked: true
+            )
+            XCTAssertEqual(
+                evaluation.rowMessages.first?.action,
+                .login,
+                "active: \(isActive), shared: \(shared), stored: \(stored)"
+            )
+        }
+    }
+
     func testMissingCredentialIsNotSwitchableAndOffersLogin() {
         let evaluation = evaluate(
             storedCredentials: .missing,
