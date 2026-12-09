@@ -16,6 +16,7 @@ enum NotificationSwitchAction {
     static let categoryBudget = "limit-budget-mode"
     static let categoryPark = "limit-park-sessions"
     static let categoryParkOrSwitch = "limit-park-or-switch"
+    static let categoryRenew = "limit-renew"
     static let parkActionID = "park-sessions"
     static let parkActionValue = "park"
     static let budgetActionID = "use-budget-mode"
@@ -26,6 +27,8 @@ enum NotificationSwitchAction {
     static let actionKey = "action"
     static let actionValue = "switch"
     static let refreshActionValue = "refresh"
+    static let renewActionID = "renew-login"
+    static let renewActionValue = "renew"
     static let providerKey = "provider"
     static let targetKey = "target"
 }
@@ -257,7 +260,13 @@ final class UsageAlertController {
         postNotification(
             identifier: "saved-login-refused-\(profile.id.uuidString)",
             title: "\(profile.label): saved login stopped working",
-            body: "\(profile.provider.displayName) no longer accepts this account's saved login, so Limit Lifeboat can't switch to it. Choose Renew on its row to sign in again; your active account stays active."
+            body: "\(profile.provider.displayName) no longer accepts this account's saved login, so Limit Lifeboat can't switch to it. Choose Renew to sign in again; your active account stays active.",
+            categoryIdentifier: NotificationSwitchAction.categoryRenew,
+            userInfo: [
+                NotificationSwitchAction.actionKey: NotificationSwitchAction.renewActionValue,
+                NotificationSwitchAction.providerKey: profile.provider.rawValue,
+                NotificationSwitchAction.targetKey: profile.id.uuidString
+            ]
         )
     }
 
@@ -416,6 +425,13 @@ final class UsageAlertController {
             ],
             intentIdentifiers: []
         )
+        let renewLogin = UNNotificationCategory(
+            identifier: NotificationSwitchAction.categoryRenew,
+            actions: [
+                UNNotificationAction(identifier: NotificationSwitchAction.renewActionID, title: "Renew")
+            ],
+            intentIdentifiers: []
+        )
         let useCheaperMode = UNNotificationCategory(
             identifier: NotificationSwitchAction.categoryBudget,
             actions: [
@@ -441,7 +457,7 @@ final class UsageAlertController {
             intentIdentifiers: []
         )
         center.setNotificationCategories([
-            switchToBest, switchToThisAccount, refreshNow, useCheaperMode, park, parkOrSwitch
+            switchToBest, switchToThisAccount, refreshNow, renewLogin, useCheaperMode, park, parkOrSwitch
         ])
     }
 
