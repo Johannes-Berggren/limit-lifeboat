@@ -84,7 +84,8 @@ EXAMPLES
 
   # Claude Code statusLine, in ~/.claude/settings.json:
   #   "statusLine": { "type": "command", "command": "limit-lifeboat statusline" }
-  # A trailing ! means warning or depleted, ? means the reading is over 30m old.
+  # It shows what is left ("claude 15% left!"). A trailing ! means warning or
+  # depleted, ? means the reading is over 30m old.
   # Inside Claude Code it also shows the session's prompt cache ("cache 42m"
   # left, or "cache cold 350K" to re-read) and uses Claude Code's own 5h/7d
   # numbers when the app's reading is stale.

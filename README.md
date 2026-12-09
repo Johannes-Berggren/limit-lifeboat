@@ -233,7 +233,8 @@ through the same refresh and switch workflows as its own buttons, including
 preflight and rollback. With the app closed they exit 4 with
 `app_not_running`. Capture, rename and remove stay in the app.
 
-`statusline` prints one compact line — `claude 85%! · codex 6%` — where `!`
+`statusline` prints one compact line with what is left of each active
+account's tightest limit — `claude 15% left! · codex 94% left` — where `!`
 means warning or depleted and `?` means the reading is over 30 minutes old.
 "Show usage in Claude Code's status line" in the same Settings section wires it
 into Claude Code for you (it never replaces a status line you already have). To

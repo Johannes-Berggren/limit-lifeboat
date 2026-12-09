@@ -29,9 +29,9 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.claudeValue, "S 25% W 85%")
+        XCTAssertEqual(summary.claudeValue, "S 75% W 15%")
         XCTAssertEqual(summary.codexValue, "–")
-        XCTAssertEqual(summary.compactValue, "85%")
+        XCTAssertEqual(summary.compactValue, "15%")
         XCTAssertEqual(
             summary.activeProviderLimits,
             [
@@ -46,8 +46,8 @@ final class MenuBarSummaryTests: XCTestCase {
         )
         XCTAssertEqual(summary.riskLevel, .warning)
         XCTAssertTrue(summary.accessibilityText.contains("Primary"))
-        XCTAssertTrue(summary.accessibilityText.contains("Session 25 percent"))
-        XCTAssertTrue(summary.accessibilityText.contains("Weekly 85 percent"))
+        XCTAssertTrue(summary.accessibilityText.contains("Session 75 percent left"))
+        XCTAssertTrue(summary.accessibilityText.contains("Weekly 15 percent left"))
     }
 
     func testScopedWeeklyStaysOutOfProviderValueButDrivesCompactStatus() {
@@ -77,14 +77,14 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.claudeValue, "S 25% W –")
-        XCTAssertEqual(summary.compactValue, "100%")
+        XCTAssertEqual(summary.claudeValue, "S 75% W –")
+        XCTAssertEqual(summary.compactValue, "0%")
         XCTAssertEqual(summary.riskLevel, .depleted)
         // The scoped weekly window collapses to its single-letter tag in the
         // menu bar while accessibility keeps the full "Weekly (Fable)" label.
         XCTAssertEqual(summary.activeProviderLimits[0].limits.map(\.label), ["S", "F"])
         XCTAssertTrue(summary.accessibilityText.contains("Fable"))
-        XCTAssertTrue(summary.accessibilityText.contains("100 percent"))
+        XCTAssertTrue(summary.accessibilityText.contains("0 percent left"))
     }
 
     func testPayAsYouGoAppendsWithoutReplacingPrimaryLimits() {
@@ -115,8 +115,8 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.claudeValue, "S 100% W 82% PAYG")
-        XCTAssertEqual(summary.compactValue, "100%")
+        XCTAssertEqual(summary.claudeValue, "S 0% W 18% PAYG")
+        XCTAssertEqual(summary.compactValue, "0%")
         XCTAssertEqual(summary.riskLevel, .depleted)
         XCTAssertTrue(summary.accessibilityText.contains("pay as you go"))
     }
@@ -152,9 +152,9 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.compactValue, "94%")
+        XCTAssertEqual(summary.compactValue, "6%")
         XCTAssertEqual(summary.riskLevel, .warning)
-        XCTAssertTrue(summary.accessibilityText.contains("Weekly (Fable) 100 percent"))
+        XCTAssertTrue(summary.accessibilityText.contains("Weekly (Fable) 0 percent left"))
     }
 
     func testCompactValueKeepsSessionWhileWeeklyIsHealthy() {
@@ -184,7 +184,7 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.compactValue, "30%")
+        XCTAssertEqual(summary.compactValue, "70%")
         XCTAssertEqual(summary.riskLevel, .healthy)
     }
 
@@ -232,8 +232,8 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.codexValue, "S 20% W –*")
-        XCTAssertEqual(summary.compactValue, "20%")
+        XCTAssertEqual(summary.codexValue, "S 80% W –*")
+        XCTAssertEqual(summary.compactValue, "80%")
         XCTAssertEqual(summary.riskLevel, .stale)
         XCTAssertEqual(summary.activeProviderLimits[0].limits[0].riskLevel, .stale)
     }
@@ -275,7 +275,7 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.compactValue, "91%")
+        XCTAssertEqual(summary.compactValue, "9%")
         XCTAssertEqual(summary.riskLevel, .warning)
         XCTAssertEqual(summary.activeProviderLimits.map(\.provider), [.claude, .codex])
         XCTAssertEqual(summary.activeProviderLimits[0].limits.map(\.usedPercent), [72])
@@ -321,7 +321,7 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.compactValue, "80%")
+        XCTAssertEqual(summary.compactValue, "20%")
         XCTAssertEqual(summary.riskLevel, .warning)
     }
 }

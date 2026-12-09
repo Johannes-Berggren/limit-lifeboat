@@ -300,7 +300,7 @@ final class ClaudeUsageAPIClientTests: XCTestCase {
         XCTAssertEqual(snapshot.creditStatus, "Live Anthropic account view across devices.")
         XCTAssertEqual(
             snapshot.message,
-            "Anthropic usage API reports session 53% - weekly all models 8% - weekly Fable 6%"
+            "Anthropic usage API reports session 47% left - weekly all models 92% left - weekly Fable 94% left"
         )
     }
 
@@ -332,7 +332,7 @@ final class ClaudeUsageAPIClientTests: XCTestCase {
         // Most constrained is the unknown window at 85% -> warning headline.
         XCTAssertEqual(snapshot.includedRemaining, 15)
         XCTAssertEqual(snapshot.riskLevel, .warning)
-        XCTAssertTrue(snapshot.message.contains("monthly special 85%"))
+        XCTAssertTrue(snapshot.message.contains("monthly special 15% left"))
     }
 
     func testMakeSnapshotWithoutWindowsReportsUnknown() {

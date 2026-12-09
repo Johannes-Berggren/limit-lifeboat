@@ -50,7 +50,7 @@ final class MenuBarTitleFormatterTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title.string, "CL S 25% W 85%")
+        XCTAssertEqual(title.string, "CL S 75% W 15%")
     }
 
     func testFormatsCodexOnlyTitle() {
@@ -67,7 +67,7 @@ final class MenuBarTitleFormatterTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title.string, "CX S 41%")
+        XCTAssertEqual(title.string, "CX S 59%")
     }
 
     func testFormatsDualProviderTitleWithCompactSpacing() {
@@ -92,7 +92,7 @@ final class MenuBarTitleFormatterTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(title.string, "CL S 25% W 85% · CX S 91% W 20%")
+        XCTAssertEqual(title.string, "CL S 75% W 15% · CX S 9% W 80%")
     }
 
     func testFormatsUnavailableProviderUsage() {

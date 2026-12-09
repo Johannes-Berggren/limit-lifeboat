@@ -1194,7 +1194,7 @@ struct BillingStatusView: View {
 
     private func includedUsageText(_ snapshot: UsageSnapshot, prefix: String) -> String {
         if let used = snapshot.usedFraction {
-            return "\(prefix): \(UsagePercent.text(used * 100)) used."
+            return "\(prefix): \(UsagePercent.leftText(usedPercent: used * 100))."
         }
         if let remaining = snapshot.includedRemaining, let limit = snapshot.includedLimit {
             return "\(prefix): \(format(remaining)) / \(format(limit)) remaining."
@@ -1294,12 +1294,17 @@ struct UsageGauge: View {
                     .fixedSize()
             }
 
-            Text(usageValue)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .fixedSize(horizontal: true, vertical: false)
-                .contentTransition(.numericText())
-                .animation(reduceMotion ? nil : DS.Motion.quick, value: usageValue)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(usageValue)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : DS.Motion.quick, value: usageValue)
+                Text("left")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -1353,8 +1358,10 @@ struct UsageGauge: View {
         return window.resetDescription.map { "Resets \($0)" }
     }
 
+    /// The bar shows what is left, like the number above it: it drains as
+    /// the limit is used.
     private func fillWidth(in totalWidth: CGFloat) -> CGFloat {
-        let fraction = window.usedFraction
+        let fraction = Double(UsagePercent.left(usedPercent: window.usedPercent)) / 100
         guard fraction > 0 else {
             return 0
         }
@@ -1362,11 +1369,11 @@ struct UsageGauge: View {
     }
 
     private var usageValue: String {
-        UsagePercent.text(window.usedPercent)
+        UsagePercent.leftValue(usedPercent: window.usedPercent)
     }
 
     private func accessibilityValue(now: Date, runway: UsageRunway?) -> String {
-        var parts = ["\(usageValue) used"]
+        var parts = ["\(usageValue) left"]
         if let rate = runway?.ratePerHour.flatMap(UsageRatePhrase.text(perHour:)) {
             parts.append("using \(rate)")
         }
@@ -1385,7 +1392,7 @@ struct UsageGauge: View {
     }
 
     private func gaugeHelp(runway: UsageRunway?) -> String {
-        var lines = [window.label, "\(usageValue) used"]
+        var lines = [window.label, "\(usageValue) left"]
         if let rate = runway?.ratePerHour.flatMap(UsageRatePhrase.text(perHour:)) {
             lines.append("Recent pace: \(rate)")
         }

@@ -61,7 +61,7 @@ final class CLIReadCommandsEndToEndTests: XCTestCase {
         XCTAssertFalse(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let lines = result.stdout.split(separator: "\n").map(String.init)
         XCTAssertEqual(lines.first, "* [claude] Work (work@example.com)")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("      Session (5h): 42% used [healthy]") }, result.stdout)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("      Session (5h): 58% left [healthy]") }, result.stdout)
         XCTAssertTrue(lines.contains("      updated 2m ago via test source"), result.stdout)
         XCTAssertTrue(lines.contains("  [claude] Spare (Pro)"), result.stdout)
         XCTAssertTrue(lines.contains("* [codex] Codex (Plus)"), result.stdout)

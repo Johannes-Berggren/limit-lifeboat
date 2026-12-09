@@ -128,7 +128,7 @@ final class CLIStatusReportTests: XCTestCase {
 
         let reading = try XCTUnwrap(report.accounts[0].reading)
         XCTAssertEqual(reading.mostConstrainedPercent, 62)
-        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 62%")
+        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 38% left")
     }
 
     /// A reading with no measurable quota still belongs to an active account,
@@ -257,7 +257,7 @@ final class CLIStatusReportTests: XCTestCase {
         )
 
         // The idle account's 99% must not appear: it is not what is billing.
-        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 85% · codex 6%")
+        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 15% left · codex 94% left")
     }
 
     func testStatusLineMarksWarningAndDepleted() {
@@ -268,7 +268,7 @@ final class CLIStatusReportTests: XCTestCase {
                 snapshots: [account.id: snapshot(account.id, .claude, percents: [("Weekly", 91)], risk: risk)],
                 now: now
             )
-            XCTAssertEqual(CLIStatusLine.text(for: report), "claude 91%!", "risk \(risk)")
+            XCTAssertEqual(CLIStatusLine.text(for: report), "claude 9% left!", "risk \(risk)")
         }
     }
 
@@ -286,7 +286,7 @@ final class CLIStatusReportTests: XCTestCase {
             )],
             now: now
         )
-        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 40%?")
+        XCTAssertEqual(CLIStatusLine.text(for: report), "claude 60% left?")
     }
 
     func testStatusLineUsesClaudeCodesOwnNumbersOnlyWhenTheStoredReadingIsStale() {
@@ -297,14 +297,14 @@ final class CLIStatusReportTests: XCTestCase {
             snapshots: [account.id: snapshot(account.id, .claude, percents: [("Weekly", 40)], ageSeconds: CLIStatusLine.staleAfter + 1)],
             now: now
         )
-        XCTAssertEqual(CLIStatusLine.text(for: stale, claude: live, now: now), "claude 55%")
+        XCTAssertEqual(CLIStatusLine.text(for: stale, claude: live, now: now), "claude 45% left")
 
         let fresh = CLIStatusReportBuilder.report(
             profiles: [account],
             snapshots: [account.id: snapshot(account.id, .claude, percents: [("Weekly", 40)])],
             now: now
         )
-        XCTAssertEqual(CLIStatusLine.text(for: fresh, claude: live, now: now), "claude 40%")
+        XCTAssertEqual(CLIStatusLine.text(for: fresh, claude: live, now: now), "claude 60% left")
 
         let codex = profile("Codex", .codex, active: true)
         let codexOnly = CLIStatusReportBuilder.report(profiles: [codex], snapshots: [:], now: now)
@@ -319,17 +319,17 @@ final class CLIStatusReportTests: XCTestCase {
             now: now
         )
         let warm = ClaudeStatusLineInput(promptCache: .init(warm: true, ttl: "1h", expiresAt: now.addingTimeInterval(42 * 60 + 5), recacheTokensIfCold: 350_000))
-        XCTAssertEqual(CLIStatusLine.text(for: report, claude: warm, now: now), "claude 40% · cache 42m")
+        XCTAssertEqual(CLIStatusLine.text(for: report, claude: warm, now: now), "claude 60% left · cache 42m")
         let cold = ClaudeStatusLineInput(promptCache: .init(warm: false, ttl: "1h", expiresAt: nil, recacheTokensIfCold: 350_000))
-        XCTAssertEqual(CLIStatusLine.text(for: report, claude: cold, now: now), "claude 40% · cache cold 350K")
+        XCTAssertEqual(CLIStatusLine.text(for: report, claude: cold, now: now), "claude 60% left · cache cold 350K")
         let expired = ClaudeStatusLineInput(promptCache: .init(warm: true, ttl: "1h", expiresAt: now.addingTimeInterval(-5), recacheTokensIfCold: 350_000))
-        XCTAssertEqual(CLIStatusLine.text(for: report, claude: expired, now: now), "claude 40% · cache cold 350K")
+        XCTAssertEqual(CLIStatusLine.text(for: report, claude: expired, now: now), "claude 60% left · cache cold 350K")
     }
 
     func testLiveFallbackMarksHighUsage() {
         let account = profile("Work", .claude, active: true)
         let report = CLIStatusReportBuilder.report(profiles: [account], snapshots: [:], now: now)
-        XCTAssertEqual(CLIStatusLine.text(for: report, claude: ClaudeStatusLineInput(rateLimitPercent: 92), now: now), "claude 92%!")
+        XCTAssertEqual(CLIStatusLine.text(for: report, claude: ClaudeStatusLineInput(rateLimitPercent: 92), now: now), "claude 8% left!")
     }
 
     func testNoCacheSegmentWhenTheProviderReportsNoCaching() {

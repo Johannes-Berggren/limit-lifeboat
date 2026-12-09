@@ -436,7 +436,7 @@ public struct ClaudeUsageAPIClient: Sendable {
 
     private func message(for windows: [ClaudeAPIUsageWindow]) -> String {
         let parts = windows.map { window in
-            "\(messageLabel(for: window)) \(UsagePercent.text(window.usedPercent))"
+            "\(messageLabel(for: window)) \(UsagePercent.leftText(usedPercent: window.usedPercent))"
         }
         return "Anthropic usage API reports " + parts.joined(separator: " - ")
     }

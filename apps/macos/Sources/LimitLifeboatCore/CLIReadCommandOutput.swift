@@ -68,7 +68,7 @@ public enum CLIReadCommandOutput {
                 let resets = window.resetsAt.map {
                     " · \(UsageResetTiming.compactText(resetDate: $0, resetDescription: nil, now: now) ?? "")"
                 } ?? ""
-                lines.append("      \(window.label): \(window.usedPercent)% used [\(window.risk)]\(resets)")
+                lines.append("      \(window.label): \(UsagePercent.leftText(usedPercent: Double(window.usedPercent))) [\(window.risk)]\(resets)")
             }
             if let extra = reading.extraUsage {
                 lines.append("      \(extra)")

@@ -501,7 +501,7 @@ final class UsageAlertController {
         if alert.riskLevel == .depleted {
             return "\(profile.label): \(alert.windowLabel) limit reached"
         }
-        return "\(profile.label): \(alert.windowLabel) \(UsagePercent.text(alert.usedPercent)) used"
+        return "\(profile.label): \(alert.windowLabel) \(UsagePercent.leftText(usedPercent: alert.usedPercent))"
     }
 
     private func notificationBody(alert: ThresholdAlert, snapshot: UsageSnapshot, profile: AccountProfile) -> String {

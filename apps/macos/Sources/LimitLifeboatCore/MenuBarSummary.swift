@@ -10,6 +10,11 @@ public struct MenuBarLimitValue: Equatable, Sendable {
         self.usedPercent = usedPercent
         self.riskLevel = riskLevel
     }
+
+    /// What is left of this limit; the menu bar shows this.
+    public var leftPercent: Int {
+        UsagePercent.left(usedPercent: Double(usedPercent))
+    }
 }
 
 public struct MenuBarProviderLimits: Equatable, Sendable {
@@ -125,7 +130,7 @@ public enum MenuBarSummaryProjector {
 
     private static func percentValue(_ window: UsageWindow?) -> String {
         guard let window else { return "–" }
-        return UsagePercent.text(window.usedPercent)
+        return UsagePercent.leftValue(usedPercent: window.usedPercent)
     }
 
     private static func activeProviderLimits(
@@ -279,7 +284,7 @@ public enum MenuBarSummaryProjector {
             let usage = windows.isEmpty
                 ? "usage unavailable"
                 : windows.map {
-                    "\($0.label) \(UsagePercent.rounded($0.usedPercent)) percent used"
+                    "\($0.label) \(UsagePercent.left(usedPercent: $0.usedPercent)) percent left"
                 }.joined(separator: ", ")
             var entry = "\(provider.displayName) active account \(profile.label): \(usage), \(mode)"
             if snapshot.isStale(asOf: now) {
