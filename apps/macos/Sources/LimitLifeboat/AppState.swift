@@ -1635,7 +1635,13 @@ final class AppState: ObservableObject {
             profiles: profiles,
             liveCredentialFingerprint: observation.credentialFingerprint,
             storedCredentialFingerprints: storedFingerprints,
-            profilesWithStoredCredentials: profilesWithStoredCredentials
+            profilesWithStoredCredentials: profilesWithStoredCredentials,
+            liveClaudeEvidence: provider == .claude
+                ? ClaudeCredentialEvidence(snapshot: observation.snapshot)
+                : nil,
+            storedClaudeEvidence: provider == .claude
+                ? storedRecords.mapValues { ClaudeCredentialEvidence(snapshot: $0.snapshot) }
+                : [:]
         )
         if let preferredLoginProfileID,
            let identity = observation.identity,
@@ -1665,7 +1671,8 @@ final class AppState: ObservableObject {
             // macOS Keychain service, even when an observation was supplied.
             try claudeRefreshCoordinator.validateSupportedConfiguration()
         }
-        let observation = try suppliedObservation ?? cliSwitcher.liveObservation(provider: provider)
+        let rawObservation = try suppliedObservation ?? cliSwitcher.liveObservation(provider: provider)
+        var observation = rawObservation
         let previousActiveID = activeProfile(for: provider)?.id
         let ownershipPlan = try planLiveOwnership(
             provider: provider,
@@ -1702,6 +1709,19 @@ final class AppState: ObservableObject {
         }
 
         var active: AccountProfile?
+        if let activeID,
+           let owner = profiles.first(where: { $0.id == activeID }),
+           let corrected = ClaudeObservationTrust.correcting(
+            observation,
+            owner: owner,
+            ownerStoredSnapshot: ownershipPlan.storedRecords[activeID]?.snapshot
+           ) {
+            // The credential belongs to `owner`; `~/.claude.json` names
+            // another organization because a Claude Code session rewrote it.
+            // Keep that stale identity out of the profile and its snapshot.
+            AppLog.credentials.error("Live Claude credential belongs to account \(owner.id, privacy: .public), but ~/.claude.json names another organization; keeping the account's own identity")
+            observation = corrected
+        }
         if let activeID {
             let activation = AccountProfileUpdater.setActiveCLI(
                 profiles: &profiles,
@@ -1773,9 +1793,9 @@ final class AppState: ObservableObject {
                 throw error
             }
         }
-        acceptedStabilityKeys[provider] = observation.stabilityKey
+        acceptedStabilityKeys[provider] = rawObservation.stabilityKey
         if provider == .claude {
-            recordSuccessfulClaudeKeychainRead(observation)
+            recordSuccessfulClaudeKeychainRead(rawObservation)
         }
         let newActiveID = active?.id
         let isExternalOrigin = origin == .fileEvent

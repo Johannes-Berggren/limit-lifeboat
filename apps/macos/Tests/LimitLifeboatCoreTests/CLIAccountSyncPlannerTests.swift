@@ -172,6 +172,242 @@ final class CLIAccountSyncPlannerTests: XCTestCase {
         )
     }
 
+    // MARK: - One Anthropic account, two organizations
+
+    /// The 11-15 sequence from a real event log: Team was live, the user
+    /// switched to Individual (same account), and a Claude Code session still
+    /// running under Team rewrote `~/.claude.json`. The live credential is
+    /// Individual's, so the snapshot fingerprint (which covers that file) no
+    /// longer matches, and the file names Team. Team must not take the login.
+    func testStaleClaudeJSONCannotHandIndividualsCredentialToTeam() {
+        var individual = orgProfile(org: "Individual", orgID: "org-individual")
+        individual.isActiveCLI = true
+        let team = orgProfile(org: "Team", orgID: "org-team")
+        let staleFile = orgIdentity(org: "Team", orgID: "org-team")
+
+        XCTAssertEqual(
+            planner.plan(
+                provider: .claude,
+                currentIdentity: staleFile,
+                profiles: [individual, team],
+                liveCredentialFingerprint: "snapshot-with-team-account-fields",
+                storedCredentialFingerprints: [
+                    individual.id: "individual-snapshot",
+                    team.id: "team-snapshot"
+                ],
+                liveClaudeEvidence: ClaudeCredentialEvidence(
+                    refreshChainFingerprint: "individual-chain-3",
+                    planKey: "max|default_claude_max_20x"
+                ),
+                storedClaudeEvidence: [
+                    individual.id: ClaudeCredentialEvidence(
+                        refreshChainFingerprint: "individual-chain-3",
+                        planKey: "max|default_claude_max_20x"
+                    ),
+                    team.id: ClaudeCredentialEvidence(
+                        refreshChainFingerprint: "team-chain-7",
+                        planKey: "team|default_claude_max_5x"
+                    )
+                ]
+            ),
+            .activate(individual.id)
+        )
+    }
+
+    /// Same, but Claude Code has just rotated Individual's token, so no saved
+    /// generation matches yet. The plan inside the credential still says it
+    /// is Individual's.
+    func testFreshlyRotatedCredentialIsPlacedByItsPlanNotTheFile() {
+        var individual = orgProfile(org: "Individual", orgID: "org-individual")
+        individual.isActiveCLI = true
+        let team = orgProfile(org: "Team", orgID: "org-team")
+
+        XCTAssertEqual(
+            planner.plan(
+                provider: .claude,
+                currentIdentity: orgIdentity(org: "Team", orgID: "org-team"),
+                profiles: [individual, team],
+                liveCredentialFingerprint: "new",
+                liveClaudeEvidence: ClaudeCredentialEvidence(
+                    refreshChainFingerprint: "individual-chain-4",
+                    planKey: "max|default_claude_max_20x"
+                ),
+                storedClaudeEvidence: [
+                    individual.id: ClaudeCredentialEvidence(
+                        refreshChainFingerprint: "individual-chain-3",
+                        planKey: "max|default_claude_max_20x"
+                    ),
+                    team.id: ClaudeCredentialEvidence(
+                        refreshChainFingerprint: "team-chain-7",
+                        planKey: "team|default_claude_max_5x"
+                    )
+                ]
+            ),
+            .activate(individual.id)
+        )
+    }
+
+    /// A real terminal login to the Team organization brings a Team plan and
+    /// a Team file: both agree, so Team takes it.
+    func testGenuineLoginToTheOtherOrganizationStillMoves() {
+        var individual = orgProfile(org: "Individual", orgID: "org-individual")
+        individual.isActiveCLI = true
+        let team = orgProfile(org: "Team", orgID: "org-team")
+
+        XCTAssertEqual(
+            planner.plan(
+                provider: .claude,
+                currentIdentity: orgIdentity(org: "Team", orgID: "org-team"),
+                profiles: [individual, team],
+                liveClaudeEvidence: ClaudeCredentialEvidence(
+                    refreshChainFingerprint: "team-chain-new",
+                    planKey: "team|default_claude_max_5x"
+                ),
+                storedClaudeEvidence: [
+                    individual.id: ClaudeCredentialEvidence(planKey: "max|default_claude_max_20x"),
+                    team.id: ClaudeCredentialEvidence(planKey: "team|default_claude_max_5x")
+                ]
+            ),
+            .activate(team.id)
+        )
+    }
+
+    /// When both organizations have the same plan the credential cannot tell
+    /// them apart, and the file decides as before.
+    func testIdenticalPlansFallBackToTheFile() {
+        var individual = orgProfile(org: "Individual", orgID: "org-individual")
+        individual.isActiveCLI = true
+        let team = orgProfile(org: "Team", orgID: "org-team")
+        let samePlan = ClaudeCredentialEvidence(planKey: "max|default_claude_max_20x")
+
+        XCTAssertEqual(
+            planner.plan(
+                provider: .claude,
+                currentIdentity: orgIdentity(org: "Team", orgID: "org-team"),
+                profiles: [individual, team],
+                liveClaudeEvidence: ClaudeCredentialEvidence(
+                    refreshChainFingerprint: "new",
+                    planKey: "max|default_claude_max_20x"
+                ),
+                storedClaudeEvidence: [individual.id: samePlan, team.id: samePlan]
+            ),
+            .activate(team.id)
+        )
+    }
+
+    func testPlanEvidenceNeverOverridesADifferentAccount() {
+        // Plans only arbitrate between organizations of one account.
+        var other = profile(.claude, email: "other@example.com", accountID: "acct-2")
+        other.isActiveCLI = true
+        let target = profile(.claude, email: "user@example.com", accountID: "acct-1")
+
+        XCTAssertEqual(
+            planner.plan(
+                provider: .claude,
+                currentIdentity: AccountIdentity(email: "user@example.com", accountID: "acct-1", source: .claudeCodeUsage),
+                profiles: [other, target],
+                liveClaudeEvidence: ClaudeCredentialEvidence(planKey: "max|x"),
+                storedClaudeEvidence: [other.id: ClaudeCredentialEvidence(planKey: "max|x")]
+            ),
+            .activate(target.id)
+        )
+    }
+
+    // MARK: - Correcting a stale ~/.claude.json
+
+    func testCorrectionDropsTheFilesIdentityAndKeepsTheOwnersAccountFields() throws {
+        let individual = orgProfile(org: "Individual", orgID: "org-individual")
+        let keychain = CredentialSnapshotItem(
+            relativePath: "keychain/Claude Code-credentials",
+            kind: .keychainJSONFields,
+            contents: Data(#"{"accessToken":"a","refreshToken":"r"}"#.utf8),
+            posixPermissions: nil
+        )
+        let staleFile = CredentialSnapshotItem(
+            relativePath: ".claude.json",
+            kind: .jsonFields,
+            contents: Data(#"{"oauthAccount":{"organizationUuid":"org-team"}}"#.utf8),
+            posixPermissions: nil,
+            ownedJSONKeys: ["oauthAccount"]
+        )
+        let ownFile = CredentialSnapshotItem(
+            relativePath: ".claude.json",
+            kind: .jsonFields,
+            contents: Data(#"{"oauthAccount":{"organizationUuid":"org-individual"}}"#.utf8),
+            posixPermissions: nil,
+            ownedJSONKeys: ["oauthAccount"]
+        )
+        let liveSnapshot = CredentialSnapshot(provider: .claude, items: [keychain, staleFile])
+        let observation = LiveCredentialObservation(
+            provider: .claude,
+            isLoggedIn: true,
+            identity: orgIdentity(org: "Team", orgID: "org-team"),
+            credentialFingerprint: CredentialFingerprint.make(for: liveSnapshot),
+            snapshot: liveSnapshot
+        )
+
+        let corrected = try XCTUnwrap(ClaudeObservationTrust.correcting(
+            observation,
+            owner: individual,
+            ownerStoredSnapshot: CredentialSnapshot(provider: .claude, items: [keychain, ownFile])
+        ))
+
+        XCTAssertNil(corrected.identity)
+        XCTAssertEqual(corrected.snapshot?.items.filter { $0.relativePath == ".claude.json" }, [ownFile])
+        XCTAssertEqual(corrected.snapshot?.items.first { $0.kind == .keychainJSONFields }, keychain)
+        XCTAssertEqual(
+            corrected.credentialFingerprint,
+            corrected.snapshot.map(CredentialFingerprint.make(for:))
+        )
+    }
+
+    func testNoCorrectionWhenTheFileAgreesWithTheOwner() {
+        let individual = orgProfile(org: "Individual", orgID: "org-individual")
+        let observation = LiveCredentialObservation(
+            provider: .claude,
+            isLoggedIn: true,
+            identity: orgIdentity(org: "Individual", orgID: "org-individual"),
+            credentialFingerprint: "x",
+            snapshot: nil
+        )
+
+        XCTAssertNil(ClaudeObservationTrust.correcting(
+            observation,
+            owner: individual,
+            ownerStoredSnapshot: nil
+        ))
+    }
+
+    func testPlanKeyComesFromTheCredentialItem() throws {
+        let credentials = try XCTUnwrap(ClaudeOAuthCredentials(claudeAiOauthJSON: Data(
+            #"{"accessToken":"a","refreshToken":"r","subscriptionType":"team","rateLimitTier":"default_claude_max_5x"}"#.utf8
+        )))
+        XCTAssertEqual(credentials.planKey, "team|default_claude_max_5x")
+
+        let bare = try XCTUnwrap(ClaudeOAuthCredentials(claudeAiOauthJSON: Data(
+            #"{"accessToken":"a","refreshToken":"r"}"#.utf8
+        )))
+        XCTAssertNil(bare.planKey)
+    }
+
+    private func orgProfile(org: String, orgID: String) -> AccountProfile {
+        AccountProfile(
+            provider: .claude,
+            label: "user@example.com \(org)",
+            identity: orgIdentity(org: org, orgID: orgID)
+        )
+    }
+
+    private func orgIdentity(org: String, orgID: String) -> AccountIdentity {
+        AccountIdentity(
+            email: "user@example.com",
+            organization: org,
+            organizationID: orgID,
+            accountID: "acct-shared",
+            source: .claudeCodeUsage
+        )
+    }
+
     private func profile(
         _ provider: Provider,
         email: String,
