@@ -3110,13 +3110,10 @@ final class AppState: ObservableObject {
         updateMenuBarSummary()
     }
 
-    /// Merges a token rotation only into the exact stored/live generation that
-    /// started redemption. A nil return from the stored CAS means another
-    /// capture or CLI login won and must remain untouched.
-    /// Saves a generation Codex rotated in an isolated home, with the same
-    /// compare-and-swap as a successful read, and mirrors it into the live
-    /// login when that still holds the copied generation. Returns true when a
-    /// newer saved login won the swap and was kept instead.
+    /// Saves a generation Codex rotated in an isolated home (a usage read or
+    /// a reset), merging it only into the exact stored and live generation
+    /// that was copied. Returns true when another capture or CLI login won
+    /// the compare-and-swap; that newer login is left untouched.
     private func persistRotatedCodexAuth(
         _ updatedAuthJSON: Data?,
         originalAuthJSON: Data,
