@@ -228,6 +228,7 @@ final class RefreshOutcomePolicyTests: XCTestCase {
             .needsLogin(reason: "x"),
             .providerAccessForbidden(reason: "x"),
             .rotationDeferred(reason: "x"),
+            .idleRefreshScheduled(nextRefresh: Date()),
             .switchRequired(reason: "x"),
             .credentialRepairRequired(reason: "x"),
             .authorizationRequired(source: .claudeCode, reason: "x")

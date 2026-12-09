@@ -27,12 +27,31 @@ public struct ScheduledRotationRecoveryPolicy: Sendable {
     /// (Retry) or a fresh snapshot before automating again.
     public var maxConsecutiveFailures: Int
 
+    /// Unattended work renews an idle login at most this often. Every
+    /// exchange spends a single-use refresh token, and a lost answer is how a
+    /// saved login dies, so an account nobody is using is renewed once a day
+    /// rather than each time its access token lapses (about every 8 hours).
+    public var minimumIdleRotationInterval: TimeInterval
+
+    /// What a scheduled cycle should do with one deferred account.
+    public enum Decision: Equatable, Sendable {
+        /// Queue the Retry workflow now.
+        case attempt
+        /// The account was renewed less than a day ago. Keep its last reading
+        /// until `until`, or until the user asks for fresh numbers.
+        case waitForDailyRotation(until: Date)
+        /// Not something automatic recovery heals, or it is backing off.
+        case skip
+    }
+
     public init(
         cooloff: TimeInterval = 30 * 60,
-        maxConsecutiveFailures: Int = 3
+        maxConsecutiveFailures: Int = 3,
+        minimumIdleRotationInterval: TimeInterval = 24 * 60 * 60
     ) {
         self.cooloff = cooloff
         self.maxConsecutiveFailures = maxConsecutiveFailures
+        self.minimumIdleRotationInterval = minimumIdleRotationInterval
     }
 
     /// Eligible errors are exactly the two deferrals the manual Retry path
@@ -40,22 +59,47 @@ public struct ScheduledRotationRecoveryPolicy: Sendable {
     /// intent, and a pending recovery-journal repair. Terminal login failures,
     /// keychain problems, and transport errors stay with the user — retrying
     /// them automatically either cannot succeed or would spend tokens blindly.
-    public func shouldAttempt(
+    ///
+    /// - Parameters:
+    ///   - lastIdleRotation: when automatic recovery last renewed this
+    ///     account, if known.
+    ///   - dailyLimitApplies: false when someone is waiting for the numbers
+    ///     (the menu was opened) or automatic switching needs every target
+    ///     ready, so only the cool-off and failure cap apply.
+    public func decision(
         after error: ClaudeAccountUsageFetchError,
         isActiveCLI: Bool,
         accountIsLiveElsewhere: Bool,
         previous: AttemptRecord?,
+        lastIdleRotation: Date?,
+        dailyLimitApplies: Bool,
         now: Date
-    ) -> Bool {
-        guard !isActiveCLI, !accountIsLiveElsewhere else { return false }
+    ) -> Decision {
+        guard !isActiveCLI, !accountIsLiveElsewhere else { return .skip }
+        let spendsRefreshToken: Bool
         switch error {
-        case .interactiveRefreshRequired, .credentialRepairRequired:
-            break
+        case .interactiveRefreshRequired:
+            spendsRefreshToken = true
+        case .credentialRepairRequired:
+            // A repair finishes a rotation that already happened; it never
+            // spends another token, so the daily limit has nothing to save.
+            spendsRefreshToken = false
         default:
-            return false
+            return .skip
         }
-        guard let previous else { return true }
-        guard previous.consecutiveFailures < maxConsecutiveFailures else { return false }
-        return now.timeIntervalSince(previous.lastAttempt) >= cooloff
+        if let previous, previous.consecutiveFailures >= maxConsecutiveFailures {
+            return .skip
+        }
+        if spendsRefreshToken, dailyLimitApplies, let lastIdleRotation,
+           now >= lastIdleRotation {
+            let resumes = lastIdleRotation.addingTimeInterval(minimumIdleRotationInterval)
+            if now < resumes {
+                return .waitForDailyRotation(until: resumes)
+            }
+        }
+        if let previous, now.timeIntervalSince(previous.lastAttempt) < cooloff {
+            return .skip
+        }
+        return .attempt
     }
 }

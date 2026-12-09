@@ -237,7 +237,7 @@ public enum AccountSessionPolicy {
                 : .eligible
         case .refreshing:
             return .blocked(reason: "Wait for the current refresh to finish before switching.")
-        case .rotationDeferred, .usagePaused:
+        case .rotationDeferred, .idleRefreshScheduled, .usagePaused:
             return automatic
                 ? .blocked(reason: "This login requires a deliberate credential refresh before switching.")
                 : .eligible
@@ -468,6 +468,16 @@ public enum AccountSessionPolicy {
                 icon: "pause.circle",
                 tone: .secondary,
                 help: reason,
+                action: .retry
+            )
+        case .idleRefreshScheduled(let nextRefresh):
+            // Calm on purpose: an idle account is renewed once a day so its
+            // saved login lasts, and the numbers shown are its last reading.
+            return AccountRowMessage(
+                text: "Idle — refreshes in \(DurationPhrase.short(nextRefresh.timeIntervalSince(now)))",
+                icon: "moon.zzz",
+                tone: .secondary,
+                help: "This account's access token lapsed while it was idle. To keep its saved login working, Limit Lifeboat renews an idle login once a day, or when you open this menu. The usage shown is the last reading; Retry refreshes it now.",
                 action: .retry
             )
         case .usagePaused:

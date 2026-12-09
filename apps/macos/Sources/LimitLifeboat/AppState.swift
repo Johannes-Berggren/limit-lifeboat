@@ -141,6 +141,15 @@ final class AppState: ObservableObject {
     /// recovery would deadlock on the gate the poll itself holds.
     private var pendingScheduledClaudeRecoveries: [UUID] = []
     private let scheduledRotationRecoveryPolicy = ScheduledRotationRecoveryPolicy()
+    /// When automatic recovery last renewed each idle Claude login. Persisted
+    /// so the once-a-day limit survives a relaunch instead of renewing every
+    /// idle account again at startup.
+    private var idleClaudeRotationDates: [UUID: Date] = AppState.loadIdleClaudeRotationDates()
+    private static let idleClaudeRotationDatesKey = "idleClaudeRotationDates"
+    /// Set while a Claude poll runs because the menu was opened: someone is
+    /// looking at the numbers, so idle accounts may be renewed now rather than
+    /// waiting for their daily turn.
+    private var claudeRecoveryRequestedOnDemand = false
     /// Saved Claude logins Anthropic has refused, by the generation it
     /// refused. Persisted so a relaunch neither spends another doomed request
     /// nor repeats the notification.
@@ -483,12 +492,15 @@ final class AppState: ObservableObject {
                 // refreshAll owns the one reconciliation pass for both
                 // providers. Starting a second popover probe here used to
                 // create 4-6 immediate reads of Claude's shared item.
+                self.claudeRecoveryRequestedOnDemand = true
                 await self.refreshAll()
+                self.claudeRecoveryRequestedOnDemand = false
             } else {
                 for provider in Provider.allCases {
                     await self.reconcileStableExternalChange(provider: provider, origin: .popover)
                 }
                 self.updateMenuBarSummary()
+                await self.renewIdleClaudeLoginsOnDemand()
             }
         }
     }
@@ -1108,15 +1120,25 @@ final class AppState: ObservableObject {
                         usageCredentialWasResolved: resolvedUsageCredentials != nil
                     )
                 } else {
-                    applyClaudeRefreshState(outcome.state, for: profile)
-                    if scheduledRotationRecoveryPolicy.shouldAttempt(
+                    switch scheduledRotationRecoveryPolicy.decision(
                         after: fetchError,
                         isActiveCLI: profile.isActiveCLI,
                         accountIsLiveElsewhere: liveElsewhere,
                         previous: scheduledClaudeRecoveryLedger[profile.id],
+                        lastIdleRotation: idleClaudeRotationDates[profile.id],
+                        dailyLimitApplies: idleClaudeDailyLimitApplies,
                         now: Date()
                     ) {
+                    case .attempt:
+                        applyClaudeRefreshState(outcome.state, for: profile)
                         pendingScheduledClaudeRecoveries.append(profile.id)
+                    case .waitForDailyRotation(let until):
+                        applyClaudeRefreshState(
+                            .idleRefreshScheduled(nextRefresh: until),
+                            for: profile
+                        )
+                    case .skip:
+                        applyClaudeRefreshState(outcome.state, for: profile)
                     }
                 }
                 // The throttle is provider-wide, so the accounts after this one
@@ -1168,7 +1190,10 @@ final class AppState: ObservableObject {
             let attemptedAt = Date()
             let result = await retryRefresh(profileID: profileID, source: .scheduledRecovery)
             switch result {
-            case .completed, .noLongerAvailable:
+            case .completed:
+                scheduledClaudeRecoveryLedger[profileID] = nil
+                noteIdleClaudeRotation(profileID, at: attemptedAt)
+            case .noLongerAvailable:
                 scheduledClaudeRecoveryLedger[profileID] = nil
             case .needsLogin, .authorizationRequired, .deferred, .failed:
                 let failures = (scheduledClaudeRecoveryLedger[profileID]?.consecutiveFailures ?? 0) + 1
@@ -1178,6 +1203,69 @@ final class AppState: ObservableObject {
                 )
             }
         }
+    }
+
+    /// Whether unattended work holds idle accounts to one renewal a day. Not
+    /// when the menu is open (someone wants the numbers now), and not with
+    /// automatic switching on: an automatic switch never renews its target,
+    /// so every candidate has to stay ready.
+    private var idleClaudeDailyLimitApplies: Bool {
+        !claudeRecoveryRequestedOnDemand && !settings.autoSwitchEnabled
+    }
+
+    /// Opening the menu renews the idle accounts that are waiting for their
+    /// daily turn, so their rows show current numbers. The cool-off and
+    /// failure cap still apply, so reopening the menu never repeats it.
+    private func renewIdleClaudeLoginsOnDemand() async {
+        guard !isRefreshing, credentialMutationsInProgress.isEmpty else { return }
+        let now = Date()
+        let context = claudeRotationContext()
+        for profile in profiles where profile.provider == .claude && !profile.isActiveCLI {
+            guard case .idleRefreshScheduled = refreshStates[profile.id],
+                  !pendingScheduledClaudeRecoveries.contains(profile.id) else {
+                continue
+            }
+            let decision = scheduledRotationRecoveryPolicy.decision(
+                after: .interactiveRefreshRequired,
+                isActiveCLI: false,
+                accountIsLiveElsewhere: claudeAccountIsLiveElsewhere(profile, context: context),
+                previous: scheduledClaudeRecoveryLedger[profile.id],
+                lastIdleRotation: idleClaudeRotationDates[profile.id],
+                dailyLimitApplies: false,
+                now: now
+            )
+            if decision == .attempt {
+                pendingScheduledClaudeRecoveries.append(profile.id)
+            }
+        }
+        guard !pendingScheduledClaudeRecoveries.isEmpty else { return }
+        await drainScheduledClaudeRecoveries()
+        updateSwitchAdvice()
+        updateMenuBarSummary()
+    }
+
+    private func noteIdleClaudeRotation(_ profileID: UUID, at date: Date) {
+        idleClaudeRotationDates[profileID] = date
+        persistIdleClaudeRotationDates()
+    }
+
+    private static func loadIdleClaudeRotationDates() -> [UUID: Date] {
+        let stored = UserDefaults.standard.dictionary(forKey: idleClaudeRotationDatesKey) ?? [:]
+        var dates: [UUID: Date] = [:]
+        for (key, value) in stored {
+            guard let id = UUID(uuidString: key), let seconds = value as? Double else { continue }
+            dates[id] = Date(timeIntervalSince1970: seconds)
+        }
+        return dates
+    }
+
+    private func persistIdleClaudeRotationDates() {
+        UserDefaults.standard.set(
+            Dictionary(uniqueKeysWithValues: idleClaudeRotationDates.map {
+                ($0.key.uuidString, $0.value.timeIntervalSince1970)
+            }),
+            forKey: Self.idleClaudeRotationDatesKey
+        )
     }
 
     /// Sets a Claude profile's refresh state and maintains the "usage paused too
@@ -3361,6 +3449,9 @@ final class AppState: ObservableObject {
         if !deadClaudeLoginChains.isEmpty {
             deadClaudeLoginChains.forget(profileID: profile.id)
             persistDeadClaudeLoginChains()
+        }
+        if idleClaudeRotationDates.removeValue(forKey: profile.id) != nil {
+            persistIdleClaudeRotationDates()
         }
         usageAlertController.forgetProfile(profile.id)
         persistProfiles()
@@ -5727,15 +5818,18 @@ final class AppState: ObservableObject {
              (.notification, .credentialRepairRequired),
              (.row, .readFailed),
              (.row, .rotationDeferred),
+             (.row, .idleRefreshScheduled),
              (.row, .usagePaused),
              (.row, .credentialRepairRequired),
              (.control, .readFailed),
              (.control, .rotationDeferred),
+             (.control, .idleRefreshScheduled),
              (.control, .usagePaused),
              (.control, .credentialRepairRequired),
              // Deliberately not `.readFailed`: automatic recovery heals only
              // the rotation deferrals its queueing policy admits.
              (.scheduledRecovery, .rotationDeferred),
+             (.scheduledRecovery, .idleRefreshScheduled),
              (.scheduledRecovery, .usagePaused),
              (.scheduledRecovery, .credentialRepairRequired):
             break
@@ -5854,7 +5948,7 @@ final class AppState: ObservableObject {
             case .providerAccessForbidden(let reason):
                 workflowStatus = "forbidden"
                 return .failed(reason: reason)
-            case .idle, .refreshing, .usagePaused, .none:
+            case .idle, .refreshing, .usagePaused, .idleRefreshScheduled, .none:
                 workflowStatus = "failed"
                 return .failed(reason: statusMessage.isEmpty
                     ? "The usage refresh did not complete."
@@ -7560,7 +7654,8 @@ extension AppState {
         // is the only way the app reads a healthy account.
         var coalesced = false
         switch refreshStates[accountID] {
-        case .readFailed, .rotationDeferred, .usagePaused, .credentialRepairRequired:
+        case .readFailed, .rotationDeferred, .idleRefreshScheduled, .usagePaused,
+             .credentialRepairRequired:
             switch await retryRefresh(profileID: accountID, source: .control) {
             case .completed, .noLongerAvailable:
                 break

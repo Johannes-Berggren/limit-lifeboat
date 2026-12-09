@@ -77,6 +77,7 @@ final class CLISchemaV2Tests: XCTestCase {
             (.rateLimited(retryAt: nil), "rate_limited", .info),
             (.providerAccessForbidden(reason: "r"), "provider_access_forbidden", .error),
             (.rotationDeferred(reason: "r"), "rotation_deferred", .warning),
+            (.idleRefreshScheduled(nextRefresh: now), "idle_refresh_scheduled", .info),
             (.switchRequired(reason: "r"), "switch_required", .warning),
             (.credentialRepairRequired(reason: "r"), "credential_repair_required", .error),
             (.usagePaused, "usage_paused", .info),
@@ -94,6 +95,11 @@ final class CLISchemaV2Tests: XCTestCase {
     func testRateLimitCarriesItsRetryTime() {
         let retry = now.addingTimeInterval(300)
         XCTAssertEqual(AccountIssue.from(.rateLimited(retryAt: retry))?.retryAt, retry)
+    }
+
+    func testIdleRefreshCarriesItsNextRefreshTime() {
+        let next = now.addingTimeInterval(6 * 60 * 60)
+        XCTAssertEqual(AccountIssue.from(.idleRefreshScheduled(nextRefresh: next))?.retryAt, next)
     }
 
     func testTrackerKeepsSinceWhileTheCodeIsUnchanged() {

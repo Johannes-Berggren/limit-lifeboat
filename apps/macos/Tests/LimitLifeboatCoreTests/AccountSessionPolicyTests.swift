@@ -251,6 +251,21 @@ final class AccountSessionPolicyTests: XCTestCase {
         XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
     }
 
+    func testIdleAccountWaitingForItsDailyRefreshStaysCalm() {
+        let evaluation = evaluate(
+            refreshState: .idleRefreshScheduled(nextRefresh: now.addingTimeInterval(5.5 * 60 * 60)),
+            expiresAt: nil
+        )
+
+        let message = evaluation.rowMessages.first
+        XCTAssertEqual(message?.text, "Idle — refreshes in 6h")
+        XCTAssertEqual(message?.tone, .secondary)
+        XCTAssertEqual(message?.action, .retry)
+        // A user switch renews the target itself; an automatic one cannot.
+        XCTAssertTrue(evaluation.manualSwitchEligibility.isEligible)
+        XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
+    }
+
     func testCredentialRepairBlocksSwitchUntilRetryCompletes() {
         let evaluation = evaluate(
             refreshState: .credentialRepairRequired(reason: "Fresh credentials are safely journaled."),
