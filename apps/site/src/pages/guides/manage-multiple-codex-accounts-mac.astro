@@ -66,6 +66,7 @@ const faqs = [
     <pre><code>codex login status
 codex logout
 codex login</code></pre>
+    <p>Know what <code>codex logout</code> does before you rely on it: current Codex versions revoke the login at OpenAI as well as removing it locally. Any copy of that login saved elsewhere, such as a switcher’s snapshot, stops working, and coming back to that account means signing in again. A tool that keeps accounts for later has to remove the local login rather than log out, which is what Limit Lifeboat does when you log in to another Codex account.</p>
     <p>OpenAI documents these commands and the available credential stores in <a href="https://learn.chatgpt.com/docs/auth">Codex authentication</a>. Signing in with ChatGPT uses subscription access; signing in with an API key uses metered API billing instead.</p>
     <p>Where that login is kept depends on <code>cli_auth_credentials_store</code> in <code>~/.codex/config.toml</code>. With <code>file</code> it is <code>~/.codex/auth.json</code>; with <code>keyring</code> or <code>auto</code> it goes into the macOS Keychain as <code>Codex Auth</code>; with <code>ephemeral</code> it lives in memory only and is gone when the process exits. Since Codex 0.155, switching accounts also invalidates state tied to the previous identity, so expect a fresh start rather than a carried-over session.</p>
   </section>
