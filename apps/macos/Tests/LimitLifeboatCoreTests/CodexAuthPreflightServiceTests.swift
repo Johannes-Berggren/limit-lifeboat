@@ -3,6 +3,13 @@ import XCTest
 @testable import LimitLifeboatCore
 
 final class CodexAuthPreflightServiceTests: XCTestCase {
+    /// Deadline for fixture scripts that answer and exit at once. Generous on
+    /// purpose: under a loaded full-suite run, starting the process and seeing
+    /// it end can take seconds, and a tight deadline then reports "timed out"
+    /// instead of the outcome under test. A passing run still takes
+    /// milliseconds.
+    private static let quickScriptDeadline: TimeInterval = 30
+
     func testSuccessfulRefreshReturnsUpdatedCredentialsAndCleansTemporaryHome() async throws {
         let initial = try authJSON(accountID: "acct-1", accessToken: "old", refreshToken: "refresh-1")
         let updated = try authJSON(accountID: "acct-1", accessToken: "new", refreshToken: "refresh-2")
@@ -186,7 +193,7 @@ final class CodexAuthPreflightServiceTests: XCTestCase {
         let outcome = await CodexAppServerProcessRunner().forceRefresh(
             executableURL: fixture.executable,
             codexHome: fixture.directory,
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         XCTAssertEqual(outcome, .success(accountEmail: "user@example.com"))
