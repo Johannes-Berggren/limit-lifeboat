@@ -3,6 +3,13 @@ import XCTest
 @testable import LimitLifeboatCore
 
 final class CodexAccountUsageServiceTests: XCTestCase {
+    /// Deadline for fixture scripts that answer and exit at once. Generous on
+    /// purpose: under a loaded full-suite run, starting the process and seeing
+    /// it end can take seconds, and a tight deadline then reports "timed out"
+    /// instead of the outcome under test. A passing run still takes
+    /// milliseconds.
+    private static let quickScriptDeadline: TimeInterval = 30
+
     func testModelSpecificCompatibilityBucketIsNotAnAccountQuota() {
         XCTAssertNil(CodexUsageAppServerResponseAccumulator.parseRateLimits([
             "rateLimits": [
@@ -634,7 +641,7 @@ final class CodexAccountUsageServiceTests: XCTestCase {
             executableURL: fixture.executable,
             codexHome: fixture.directory,
             forceRefresh: false,
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         guard case .success(let email, let reading) = outcome else {
@@ -682,7 +689,7 @@ final class CodexAccountUsageServiceTests: XCTestCase {
             executableURL: fixture.executable,
             codexHome: fixture.directory,
             forceRefresh: true,
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         let request = try String(
@@ -703,7 +710,7 @@ final class CodexAccountUsageServiceTests: XCTestCase {
             executableURL: fixture.executable,
             codexHome: fixture.directory,
             forceRefresh: false,
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         guard case .unavailable(let reason) = outcome else {
@@ -734,7 +741,7 @@ final class CodexAccountUsageServiceTests: XCTestCase {
             forceRefresh: false,
             idempotencyKey: "safe-attempt",
             expectedAccountEmail: "user@example.com",
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         guard case .success(let email, let redemption, let reading) = outcome else {
@@ -772,7 +779,7 @@ final class CodexAccountUsageServiceTests: XCTestCase {
             forceRefresh: false,
             idempotencyKey: "wrong-account-attempt",
             expectedAccountEmail: "user@example.com",
-            timeout: 2
+            timeout: Self.quickScriptDeadline
         )
 
         guard case .unavailable(let reason) = outcome else {
