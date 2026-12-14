@@ -15,6 +15,16 @@ export interface Release {
 
 export const releases: readonly Release[] = [
   {
+    version: "1.4.0",
+    date: "2026-12-14",
+    highlights: [
+      "Saved Claude logins last much longer. A renewal whose answer arrives late is no longer lost, two organizations of one Claude account no longer share one login, and an idle account is renewed once a day or when you open the menu instead of every eight hours. With automatic switching on, every account is still kept ready.",
+      "A saved login that stopped working or passed its expiry now shows Login expired and sends one notification. Choose Renew in the notification or the menu to sign that account in again without changing the active one.",
+      "Logging in to another Codex account no longer signs out the account you saved before it, and a token Codex renewed during a usage read is kept even when the read fails.",
+      "Every limit now shows what is left. The menu bar, gauges, alerts, status line and limit-lifeboat command say \"15% left\" instead of \"85% used\", and the bars empty as you use them. JSON output is unchanged.",
+    ],
+  },
+  {
     version: "1.3.2",
     date: "2026-11-25",
     highlights: [
