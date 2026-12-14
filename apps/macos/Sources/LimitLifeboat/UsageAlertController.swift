@@ -254,13 +254,25 @@ final class UsageAlertController {
         )
     }
 
-    /// A saved, inactive login was refused by the provider. Said once per
-    /// refused login, so it can be renewed before the account is needed.
-    func handleSavedLoginRefused(profile: AccountProfile) {
+    /// A saved, inactive login can no longer be renewed: the provider refused
+    /// it, or it passed its expiry. Said once per lost login, so it can be
+    /// renewed before the account is needed.
+    func handleSavedLoginLost(profile: AccountProfile, loss: ClaudeLoginLoss) {
+        let provider = profile.provider.displayName
+        let title: String
+        let cause: String
+        switch loss {
+        case .refused:
+            title = "\(profile.label): saved login stopped working"
+            cause = "\(provider) no longer accepts this account's saved login"
+        case .expired:
+            title = "\(profile.label): saved login expired"
+            cause = "This account's saved \(provider) login has passed its expiry date"
+        }
         postNotification(
-            identifier: "saved-login-refused-\(profile.id.uuidString)",
-            title: "\(profile.label): saved login stopped working",
-            body: "\(profile.provider.displayName) no longer accepts this account's saved login, so Limit Lifeboat can't switch to it. Choose Renew to sign in again; your active account stays active.",
+            identifier: "saved-login-lost-\(profile.id.uuidString)",
+            title: title,
+            body: "\(cause), so Limit Lifeboat can't switch to it. Choose Renew to sign in again; your active account stays active.",
             categoryIdentifier: NotificationSwitchAction.categoryRenew,
             userInfo: [
                 NotificationSwitchAction.actionKey: NotificationSwitchAction.renewActionValue,
