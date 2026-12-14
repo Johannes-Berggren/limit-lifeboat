@@ -9,81 +9,104 @@ final class DeadLoginChainsTests: XCTestCase {
     func testMarksOnceAndAppliesWhileTheProfileHoldsThatGeneration() {
         var chains = DeadLoginChains()
 
-        XCTAssertTrue(chains.markDead(profileID: profile, chainFingerprint: refused))
-        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: refused))
-        XCTAssertTrue(chains.isDead(profileID: profile, currentChainFingerprint: refused))
+        XCTAssertTrue(chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused))
+        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused))
+        XCTAssertEqual(chains.loss(profileID: profile, currentChainFingerprint: refused), .refused)
+    }
+
+    func testTheFirstReasonForAGenerationStands() {
+        var chains = DeadLoginChains()
+        chains.markDead(profileID: profile, chainFingerprint: refused, loss: .expired)
+
+        // Same generation again: not news, so the user is not told twice.
+        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused))
+        XCTAssertEqual(chains.loss(profileID: profile, currentChainFingerprint: refused), .expired)
     }
 
     func testANewGenerationClearsTheMark() {
         var chains = DeadLoginChains()
-        chains.markDead(profileID: profile, chainFingerprint: refused)
+        chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused)
 
-        XCTAssertFalse(chains.isDead(profileID: profile, currentChainFingerprint: renewed))
+        XCTAssertNil(chains.loss(profileID: profile, currentChainFingerprint: renewed))
         XCTAssertTrue(chains.isEmpty)
-        // A later refusal of the new generation is news again.
-        XCTAssertTrue(chains.markDead(profileID: profile, chainFingerprint: renewed))
+        // A later loss of the new generation is news again.
+        XCTAssertTrue(chains.markDead(profileID: profile, chainFingerprint: renewed, loss: .expired))
     }
 
     func testAnUnreadableStoredCopyKeepsTheMarkButDoesNotBlock() {
         var chains = DeadLoginChains()
-        chains.markDead(profileID: profile, chainFingerprint: refused)
+        chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused)
 
-        XCTAssertFalse(chains.isDead(profileID: profile, currentChainFingerprint: nil))
-        XCTAssertTrue(chains.isDead(profileID: profile, currentChainFingerprint: refused))
+        XCTAssertNil(chains.loss(profileID: profile, currentChainFingerprint: nil))
+        XCTAssertEqual(chains.loss(profileID: profile, currentChainFingerprint: refused), .refused)
     }
 
     func testIgnoresMissingFingerprints() {
         var chains = DeadLoginChains()
-        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: nil))
-        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: ""))
+        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: nil, loss: .refused))
+        XCTAssertFalse(chains.markDead(profileID: profile, chainFingerprint: "", loss: .expired))
         XCTAssertTrue(chains.isEmpty)
     }
 
-    func testPersistsOnlyAShortPrefixAndRoundTrips() {
+    func testPersistsTheReasonAndOnlyAShortPrefixAndRoundTrips() {
         var chains = DeadLoginChains()
-        chains.markDead(profileID: profile, chainFingerprint: refused)
+        chains.markDead(profileID: profile, chainFingerprint: refused, loss: .expired)
 
         let plist = chains.propertyList
-        XCTAssertEqual(plist[profile.uuidString]?.count, 32)
+        XCTAssertEqual(plist[profile.uuidString], "expired:" + String(refused.prefix(32)))
 
         var restored = DeadLoginChains(propertyList: plist)
         XCTAssertEqual(restored, chains)
-        XCTAssertTrue(restored.isDead(profileID: profile, currentChainFingerprint: refused))
+        XCTAssertEqual(restored.loss(profileID: profile, currentChainFingerprint: refused), .expired)
+    }
+
+    func testReadsABareChainPrefixAsARefusal() {
+        // The first builds stored the chain prefix alone; only refusals were
+        // recorded then.
+        var restored = DeadLoginChains(propertyList: [
+            profile.uuidString: String(refused.prefix(32))
+        ])
+        XCTAssertEqual(restored.loss(profileID: profile, currentChainFingerprint: refused), .refused)
     }
 
     func testDropsMalformedPersistedEntries() {
         let restored = DeadLoginChains(propertyList: [
             "not-a-uuid": "abc",
             UUID().uuidString: 42,
-            UUID().uuidString: ""
+            UUID().uuidString: "",
+            UUID().uuidString: "forgotten:abc",
+            UUID().uuidString: "expired:"
         ])
         XCTAssertTrue(restored.isEmpty)
     }
 
     func testForget() {
         var chains = DeadLoginChains()
-        chains.markDead(profileID: profile, chainFingerprint: refused)
+        chains.markDead(profileID: profile, chainFingerprint: refused, loss: .refused)
         chains.forget(profileID: profile)
         XCTAssertTrue(chains.isEmpty)
     }
 
-    func testOnlyAServerRefusalCountsAsALostChain() {
-        XCTAssertTrue(ClaudeLoginLossPolicy.serverRejectedChain(
+    func testARefusalOrAnExpiryIsALostLoginAndNothingElseIs() {
+        XCTAssertEqual(ClaudeLoginLossPolicy.loss(after:
             .refreshFailed(ClaudeOAuthError.refreshRejected(
                 status: 400,
                 body: #"{"error":"invalid_grant"}"#
             ))
-        ))
-        XCTAssertFalse(ClaudeLoginLossPolicy.serverRejectedChain(
+        ), .refused)
+        XCTAssertEqual(ClaudeLoginLossPolicy.loss(after:
+            .refreshFailed(ClaudeOAuthError.refreshTokenExpired)
+        ), .expired)
+        XCTAssertNil(ClaudeLoginLossPolicy.loss(after:
             .refreshFailed(ClaudeOAuthError.refreshRejected(status: 500, body: "oops"))
         ))
-        XCTAssertFalse(ClaudeLoginLossPolicy.serverRejectedChain(
-            .refreshFailed(ClaudeOAuthError.refreshTokenExpired)
-        ))
-        XCTAssertFalse(ClaudeLoginLossPolicy.serverRejectedChain(
+        XCTAssertNil(ClaudeLoginLossPolicy.loss(after:
             .refreshFailed(ClaudeOAuthError.network(URLError(.timedOut)))
         ))
-        XCTAssertFalse(ClaudeLoginLossPolicy.serverRejectedChain(.unauthorized))
-        XCTAssertFalse(ClaudeLoginLossPolicy.serverRejectedChain(.interactiveRefreshRequired))
+        XCTAssertNil(ClaudeLoginLossPolicy.loss(after:
+            .refreshFailed(ClaudeOAuthError.missingRefreshToken)
+        ))
+        XCTAssertNil(ClaudeLoginLossPolicy.loss(after: .unauthorized))
+        XCTAssertNil(ClaudeLoginLossPolicy.loss(after: .interactiveRefreshRequired))
     }
 }
