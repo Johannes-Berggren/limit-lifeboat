@@ -24,7 +24,7 @@ const faqs = [
   {
     question: "Why does an inactive saved account show an expired login?",
     answer:
-      "A saved login can stop working while you are not using it. Its fixed login lifetime can run out, another copy can spend its single-use refresh token first, or the answer to a renewal can be lost after the old token was already used. Limit Lifeboat marks a login Anthropic has refused as Login expired, notifies you once, and offers Renew, which signs that account in again without changing the active one.",
+      "A saved login can stop working while you are not using it. Its fixed login lifetime can run out, another copy can spend its single-use refresh token first, or the answer to a renewal can be lost after the old token was already used. Limit Lifeboat marks a login Anthropic has refused, or one past its fixed expiry, as Login expired, notifies you once, and offers Renew, which signs that account in again without changing the active one.",
   },
   {
     question: "Why am I logged out every morning?",
@@ -196,8 +196,8 @@ const faqs = [
       The right behaviour from a tool here is to say so. Limit Lifeboat keeps the last successful
       reading, shows how old it is, and marks anything over 30 minutes as stale rather than
       presenting it as current. Recoverable Claude credentials refresh silently. A login Anthropic
-      has refused shows <strong>Login expired</strong> with a <strong>Renew</strong> action, and you
-      get one notification the first time it happens, so you find out before you need to switch to
+      has refused, or one past its fixed expiry, shows <strong>Login expired</strong> with a
+      <strong>Renew</strong> action, and you get one notification the first time it happens, so you find out before you need to switch to
       it. Renew signs that account in again through the official flow without changing the active
       account.
     </p>
