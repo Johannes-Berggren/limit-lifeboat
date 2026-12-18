@@ -28,7 +28,7 @@ final class NotificationRenewResolverTests: XCTestCase {
         )
     }
 
-    /// The fixed login expiry passed since the notification: the only way back
+    /// The saved copy is gone or now shares the active login: the only way back
     /// is a login that switches accounts, which a notification must not start.
     func testInactiveLoginThatNowNeedsASwitchOpensTheMenu() {
         XCTAssertEqual(

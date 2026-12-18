@@ -111,30 +111,37 @@ public enum AccountSessionPolicy {
             )
         }
 
+        // A saved Claude login that is refused or past its fixed expiry can be
+        // renewed in place: the active account stays active while this one
+        // signs in again. That needs a saved copy to replace and an independent
+        // chain. With a shared chain the active login is just as dead, so there
+        // is nothing to restore afterwards.
+        let renewsInPlace = provider == .claude
+            && !isActiveCLI
+            && wasPreviouslyLinked
+            && storedCredentials == .available
+            && !sharesActiveCredentialChain
+
         let effectiveExpiry = provider == .claude ? loginExpiresAt : nil
         let loginIsExpired = effectiveExpiry.map { now >= $0 } == true
         if loginIsExpired {
             let reason = "Log in to this account again before switching the CLI to it."
+            var message = expiredLoginMessage()
+            if renewsInPlace {
+                offerRenewalInPlace(&message)
+            }
             return AccountSessionEvaluation(
                 manualSwitchEligibility: .blocked(reason: reason),
                 automaticSwitchEligibility: .blocked(reason: reason),
-                rowMessages: [expiredLoginMessage()]
+                rowMessages: [message]
             )
         }
 
         if case .needsLogin(let reason) = refreshState {
             let blocker = "Log in to this account again before switching the CLI to it."
             var message = loginMessage(wasPreviouslyLinked: wasPreviouslyLinked, reason: reason)
-            // A saved Claude login the server refused can be renewed in place:
-            // the active account stays active while this one signs in again.
-            // That needs a saved copy to replace and an independent chain.
-            if provider == .claude,
-               !isActiveCLI,
-               wasPreviouslyLinked,
-               storedCredentials == .available,
-               !sharesActiveCredentialChain {
-                message.action = .renew
-                message.help += " Renew signs it in again without changing the active account."
+            if renewsInPlace {
+                offerRenewalInPlace(&message)
             }
             return AccountSessionEvaluation(
                 manualSwitchEligibility: .blocked(reason: blocker),
@@ -353,6 +360,11 @@ public enum AccountSessionPolicy {
             help: reason.isEmpty ? fallback : reason,
             action: action
         )
+    }
+
+    private static func offerRenewalInPlace(_ message: inout AccountRowMessage) {
+        message.action = .renew
+        message.help += " Renew signs it in again without changing the active account."
     }
 
     private static func expiredLoginMessage() -> AccountRowMessage {
