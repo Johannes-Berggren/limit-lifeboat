@@ -6405,8 +6405,8 @@ final class AppState: ObservableObject {
 
     /// Re-resolves an inactive renewal after it owns the provider gate and
     /// immediately before Terminal is launched. Cached popover state is only a
-    /// hint: a newly shared Claude chain must switch first, while a fixed expiry
-    /// crossed since the click turns recovery into an activating login.
+    /// hint: a newly shared Claude chain must switch first, or sign in as the
+    /// active account when that shared login has passed its fixed expiry too.
     private func revalidatedLoginRequest(
         for profileID: UUID,
         activateAfterLogin: Bool
@@ -6453,18 +6453,6 @@ final class AppState: ObservableObject {
             return nil
         }
 
-        let now = Date()
-        if targetRecord?.summary.claudeRefreshTokenExpiresAt
-            .map({ now >= $0 }) == true {
-            let reason = "This Claude login expired before renewal started, so recovery will make it the active account."
-            refreshStates[profile.id] = .needsLogin(reason: reason)
-            statusMessage = reason
-            return RevalidatedLoginRequest(
-                profile: profile,
-                activateAfterLogin: true
-            )
-        }
-
         let liveRecord: LiveClaudeOAuthCredentialRecord?
         do {
             liveRecord = try cliSwitcher.liveClaudeOAuthCredentialRecord(
@@ -6503,6 +6491,16 @@ final class AppState: ObservableObject {
             storedChainFingerprint: targetChain,
             liveChainFingerprint: liveChain
         ) {
+            if targetRecord?.summary.claudeRefreshTokenExpiresAt
+                .map({ Date() >= $0 }) == true {
+                let reason = "This profile shares the active Claude login, which has expired, so signing in makes it the active account."
+                refreshStates[profile.id] = .needsLogin(reason: reason)
+                statusMessage = reason
+                return RevalidatedLoginRequest(
+                    profile: profile,
+                    activateAfterLogin: true
+                )
+            }
             let reason = "This profile shares the active Claude login. Switch the CLI to it before renewing."
             refreshStates[profile.id] = .switchRequired(reason: reason)
             statusMessage = reason

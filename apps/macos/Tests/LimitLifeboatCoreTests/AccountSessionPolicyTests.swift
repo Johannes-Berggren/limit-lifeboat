@@ -25,12 +25,34 @@ final class AccountSessionPolicyTests: XCTestCase {
         XCTAssertTrue(evaluation.rowMessages.isEmpty)
     }
 
-    func testExpiryAtNowRequiresLoginAndBlocksEverySwitchSource() {
+    func testExpiryAtNowRenewsInPlaceAndBlocksEverySwitchSource() {
         let evaluation = evaluate(refreshState: .ok, expiresAt: now)
 
-        XCTAssertEqual(evaluation.rowMessages.first?.action, .login)
+        XCTAssertEqual(evaluation.rowMessages.map(\.text), ["Login expired — sign in again"])
+        XCTAssertEqual(evaluation.rowMessages.first?.action, .renew)
+        XCTAssertTrue(
+            evaluation.rowMessages.first?.help.contains("without changing the active account") == true
+        )
         XCTAssertFalse(evaluation.manualSwitchEligibility.isEligible)
         XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
+    }
+
+    /// The "saved login expired" notification promises that Renew leaves the
+    /// active account alone, so its click must resolve to a login that does.
+    func testExpiredLoginNotificationRenewsWithoutSwitching() {
+        let evaluation = evaluate(
+            refreshState: .needsLogin(reason: "This saved Claude login has passed its expiry date."),
+            expiresAt: now.addingTimeInterval(-60)
+        )
+
+        XCTAssertEqual(
+            NotificationRenewResolver.resolve(
+                profileExists: true,
+                isActiveCLI: false,
+                rowActions: evaluation.rowMessages.map(\.action)
+            ),
+            .renew(activate: false)
+        )
     }
 
     func testUnreadableStoredCredentialOutranksCachedExpiry() {
@@ -93,7 +115,7 @@ final class AccountSessionPolicyTests: XCTestCase {
         XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
     }
 
-    func testRefusedLoginKeepsActivatingLoginWhenRenewingInPlaceIsUnsafe() {
+    func testLostLoginKeepsActivatingLoginWhenRenewingInPlaceIsUnsafe() {
         // The active account, a shared chain, or no saved copy at all: the
         // ordinary login, which makes the account active, stays the action.
         let cases: [(Bool, Bool, StoredCredentialAvailability)] = [
@@ -101,20 +123,24 @@ final class AccountSessionPolicyTests: XCTestCase {
             (false, true, .available),
             (false, false, .missing)
         ]
-        for (isActive, shared, stored) in cases {
-            let evaluation = evaluate(
-                storedCredentials: stored,
-                refreshState: .needsLogin(reason: "invalid_grant"),
-                expiresAt: nil,
-                isActiveCLI: isActive,
-                sharesActiveCredentialChain: shared,
-                wasPreviouslyLinked: true
-            )
-            XCTAssertEqual(
-                evaluation.rowMessages.first?.action,
-                .login,
-                "active: \(isActive), shared: \(shared), stored: \(stored)"
-            )
+        // Refused by the server, and past the fixed expiry.
+        let expiries: [Date?] = [nil, now.addingTimeInterval(-60)]
+        for expiresAt in expiries {
+            for (isActive, shared, stored) in cases {
+                let evaluation = evaluate(
+                    storedCredentials: stored,
+                    refreshState: .needsLogin(reason: "invalid_grant"),
+                    expiresAt: expiresAt,
+                    isActiveCLI: isActive,
+                    sharesActiveCredentialChain: shared,
+                    wasPreviouslyLinked: true
+                )
+                XCTAssertEqual(
+                    evaluation.rowMessages.first?.action,
+                    .login,
+                    "expired: \(expiresAt != nil), active: \(isActive), shared: \(shared), stored: \(stored)"
+                )
+            }
         }
     }
 

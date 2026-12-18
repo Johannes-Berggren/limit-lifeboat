@@ -919,14 +919,16 @@ struct AccountRowView: View {
         }
         let credentialAvailability = storedCredentialAvailability
             ?? (hasStoredSnapshot ? .available : .missing)
-        if credentialAvailability == .available,
-           loginExpiresAt.map({ presentationNow >= $0 }) == true {
-            return "This Claude login has expired. Log in and switch so the recovered account becomes active."
-        }
+        let loginIsExpired = credentialAvailability == .available
+            && loginExpiresAt.map({ presentationNow >= $0 }) == true
         if sharesActiveCredentialChain {
-            return "This profile shares the active Claude login. Switch to it before renewing."
+            // An expired login can't be switched to, so only a login that
+            // activates this account gets out of an expired shared chain.
+            return loginIsExpired
+                ? "This profile shares the active Claude login, which has expired. Log in and switch instead."
+                : "This profile shares the active Claude login. Switch to it before renewing."
         }
-        if case .switchRequired = refreshState {
+        if !loginIsExpired, case .switchRequired = refreshState {
             return "This profile shares the active Claude login. Switch to it before renewing."
         }
         return nil
