@@ -12,6 +12,9 @@ public struct AppEvent: Codable, Equatable, Sendable {
         /// profile — records the outcome so a later invalid_grant can be traced
         /// back to whichever cycle rotated the chain.
         case credentialRefresh
+        /// A sign-in started from the app ended. `fromProfileID` is the account
+        /// that was active before it, `codePath` what became of it.
+        case signIn
     }
 
     /// The result of a credential-refresh attempt. Privacy-safe: no token bytes.
@@ -46,7 +49,8 @@ public struct AppEvent: Codable, Equatable, Sendable {
     /// Credential-event fields (nil for `.cliSwitch`, so existing logged lines
     /// still decode and encode identically).
     public var outcome: CredentialOutcome?
-    /// Which code path produced the event, e.g. "background" or "userRetry".
+    /// Which code path produced the event, e.g. "background" or "userRetry",
+    /// or the result of a `.signIn`, e.g. "keptActive".
     public var codePath: String?
 
     public init(

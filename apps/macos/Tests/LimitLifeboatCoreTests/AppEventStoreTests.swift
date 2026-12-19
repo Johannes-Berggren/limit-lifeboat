@@ -37,6 +37,26 @@ final class AppEventStoreTests: XCTestCase {
         )
     }
 
+    func testSignInEventRoundTripsAndShowsItsResultInDiagnostics() throws {
+        let signIn = AppEvent(
+            timestamp: now,
+            kind: .signIn,
+            provider: .claude,
+            toProfileID: accountA,
+            fromProfileID: accountB,
+            interactive: true,
+            codePath: "couldNotKeepActive"
+        )
+        try makeStore().append(signIn)
+
+        let reloaded = makeStore()
+        try reloaded.load()
+        XCTAssertEqual(reloaded.recentEvents(), [signIn])
+        let line = try XCTUnwrap(AppEventStore.diagnosticsLines(for: [signIn]).first)
+        XCTAssertTrue(line.contains(" signIn claude to=\(accountA.uuidString) from=\(accountB.uuidString)"))
+        XCTAssertTrue(line.contains("path=couldNotKeepActive"))
+    }
+
     func testAppendAndReloadRoundTrip() throws {
         let store = makeStore()
         try store.append(event(at: now.addingTimeInterval(-600), from: accountB, interactive: false))

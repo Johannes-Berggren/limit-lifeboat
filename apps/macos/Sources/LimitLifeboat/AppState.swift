@@ -181,6 +181,8 @@ final class AppState: ObservableObject {
     private var deferredClaudeLoginResume = false
     private var claudeAuthorizationInProgress = false
     private var pendingClaudeLoginCompletion: PendingClaudeLoginCompletion?
+    /// Sign-ins that should keep the active account but outlasted the watcher.
+    private var lateSignIns: [Provider: LateSignIn] = [:]
     private var wakeObserver: NSObjectProtocol?
     private var cancellables: Set<AnyCancellable> = []
     /// Popover-open refreshes are throttled on attempts, not outcomes — an
@@ -367,6 +369,7 @@ final class AppState: ObservableObject {
         deferredFullRefresh = false
         deferredClaudeLoginResume = false
         pendingClaudeLoginCompletion = nil
+        lateSignIns.removeAll()
         authStateMonitor = nil
         sessionMonitor.stop()
         statusMessage = "The running app bundle was replaced or deleted. Relaunch Limit Lifeboat to continue."
@@ -1937,6 +1940,21 @@ final class AppState: ObservableObject {
             || origin == .popover
             || origin == .wake
             || origin == .scheduledRefresh
+        if isExternalOrigin, let late = lateSignIns[provider] {
+            switch late.resolution(
+                oldActiveID: previousActiveID,
+                newActiveID: newActiveID,
+                now: Date()
+            ) {
+            case .keepWaiting:
+                break
+            case .discard:
+                lateSignIns[provider] = nil
+            case .restore(let restoredID):
+                lateSignIns[provider] = nil
+                restoreActiveAccount(restoredID, afterLateSignInTo: late.profileID, provider: provider)
+            }
+        }
         if previousActiveID != newActiveID,
            isExternalOrigin {
             // An outside account choice is deliberate user intent. Give it the
@@ -1948,6 +1966,51 @@ final class AppState: ObservableObject {
         }
         updateMenuBarSummary()
         return active
+    }
+
+    /// Puts the account that should have stayed active back after a sign-in
+    /// that outlasted the watcher. The live login already belongs to the new
+    /// account and is saved, so this is an ordinary switch with all its checks.
+    private func restoreActiveAccount(
+        _ previousID: UUID,
+        afterLateSignInTo profileID: UUID,
+        provider: Provider
+    ) {
+        // This is not a choice the user made, so it must not count as one.
+        let manualSwitchAt = lastManualSwitchAt[provider]
+        let wasManuallySelected = activeWasManuallySelected[provider]
+        Task { @MainActor [weak self] in
+            // The change may have been noticed by a scheduled read that still
+            // owns the provider. Wait for it, for at most two minutes.
+            for _ in 0..<240 {
+                guard let self else { return }
+                if !self.scheduledCredentialReadsInProgress.contains(provider),
+                   self.reconciliationFlights[provider] == nil,
+                   self.credentialMutationsInProgress[provider] == nil {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard let self,
+                  self.activeProfile(for: provider)?.id == profileID,
+                  let signedIn = self.profiles.first(where: { $0.id == profileID }),
+                  let previous = self.profiles.first(where: { $0.id == previousID }) else {
+                return
+            }
+            let restored = await CredentialAccess.independentWorkflow {
+                await self.switchCLI(to: previous, interactive: false)
+            }
+            if restored {
+                self.lastManualSwitchAt[provider] = manualSwitchAt
+                self.activeWasManuallySelected[provider] = wasManuallySelected
+                self.statusMessage = "Logged into \(signedIn.label). Kept \(previous.label) as the active \(provider.displayName) account."
+            } else {
+                self.usageAlertController.handleNotificationSwitchOutcome(
+                    title: "\(signedIn.label) is now the active \(provider.displayName) account",
+                    body: "You signed in again, but Limit Lifeboat could not switch back to \(previous.label). \(self.statusMessage)"
+                )
+            }
+        }
     }
 
     private func shouldPreserveStoredClaudeRecoveryOwner(
@@ -5062,6 +5125,13 @@ final class AppState: ObservableObject {
         switch result {
         case .completed:
             pendingClaudeLoginCompletion = nil
+            recordSignIn(
+                profileID: pending.profileID,
+                provider: .claude,
+                activateAfterLogin: pending.activateAfterLogin,
+                previousActiveID: pending.previousActiveID,
+                workflowStatus: "completed"
+            )
         case .pending:
             statusMessage = "Keychain access is authorized. Waiting for Claude Code to finish writing the login."
             setConnectionStage(for: .claude, stage: .waiting, detail: statusMessage)
@@ -6239,6 +6309,42 @@ final class AppState: ObservableObject {
         connectionProgress[provider]?.detail = detail
     }
 
+    /// Keeps a durable record of what each sign-in did to the active account,
+    /// which no later reading can reconstruct.
+    private func recordSignIn(
+        profileID: UUID,
+        provider: Provider,
+        activateAfterLogin: Bool,
+        previousActiveID: UUID?,
+        workflowStatus: String
+    ) {
+        // A completed sign-in links progress to the account it was really for.
+        let signedInID = workflowStatus == "completed"
+            ? connectionProgress[provider]?.profileID ?? profileID
+            : profileID
+        let result = SignInResult(
+            workflowStatus: workflowStatus,
+            activateAfterLogin: activateAfterLogin,
+            previousActiveID: previousActiveID,
+            activeID: activeProfile(for: provider)?.id
+        )
+        do {
+            try eventStore.append(
+                AppEvent(
+                    timestamp: Date(),
+                    kind: .signIn,
+                    provider: provider,
+                    toProfileID: signedInID,
+                    fromProfileID: previousActiveID == signedInID ? nil : previousActiveID,
+                    interactive: true,
+                    codePath: result.rawValue
+                )
+            )
+        } catch {
+            AppLog.history.error("Could not record the sign-in event: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
     private func finishLoginProgress(provider: Provider, workflowStatus: String) {
         switch workflowStatus {
         case "completed": break // The resolved account is already waiting for fresh usage.
@@ -6344,6 +6450,7 @@ final class AppState: ObservableObject {
             pendingClaudeLoginCompletion = nil
             deferredClaudeLoginResume = false
         }
+        lateSignIns[profile.provider] = nil
         switchReceipts[profile.provider] = nil
         connectionProgress[profile.provider] = AccountConnectionProgress(
             profileID: profile.id,
@@ -6766,6 +6873,20 @@ final class AppState: ObservableObject {
             let counter = CredentialKeychainIOCounter()
             var workflowStatus = "timeout"
             defer {
+                self.recordSignIn(
+                    profileID: profileID,
+                    provider: provider,
+                    activateAfterLogin: activateAfterLogin,
+                    previousActiveID: previousActiveID,
+                    workflowStatus: workflowStatus
+                )
+                if workflowStatus == "timeout", !activateAfterLogin {
+                    self.lateSignIns[provider] = LateSignIn(
+                        profileID: profileID,
+                        previousActiveID: previousActiveID,
+                        now: Date()
+                    )
+                }
                 self.finishLoginProgress(provider: provider, workflowStatus: workflowStatus)
                 self.finishCredentialMutation(for: provider, owner: mutationOwner)
                 self.loginFollowUpTasks[provider] = nil
