@@ -141,7 +141,7 @@ struct SwitchReceiptView: View {
 
 /// Match the shortfall banner's legible, tinted notice surface. Native glass
 /// is reserved for the account cards and controls behind these instructions.
-private struct ConnectionNoticeSurface: ViewModifier {
+struct ConnectionNoticeSurface: ViewModifier {
     let tint: Color
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 

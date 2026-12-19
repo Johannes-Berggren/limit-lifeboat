@@ -25,4 +25,6 @@ public enum AppLog {
     public static let persistence = Logger(subsystem: subsystem, category: "persistence")
     /// The control socket that `limit-lifeboat refresh` and `switch` use.
     public static let control = Logger(subsystem: subsystem, category: "control")
+    /// Whether macOS shows the app's notifications, and posts it refused.
+    public static let notifications = Logger(subsystem: subsystem, category: "notifications")
 }
