@@ -196,9 +196,7 @@ final class CodexResetControlTests: XCTestCase {
     }
 
     func testAttemptStoreReusesPendingKeyAcrossInstancesUntilTerminalOutcome() throws {
-        let suite = "CodexResetAttemptStoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try temporaryDefaults()
         let profileID = UUID()
 
         let first = CodexResetAttemptStore(defaults: defaults)

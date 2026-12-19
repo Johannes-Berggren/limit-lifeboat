@@ -5,7 +5,6 @@ import XCTest
 final class LegacyInstallMigrationTests: XCTestCase {
     private var base: URL!
     private var defaults: UserDefaults!
-    private var defaultsSuite: String!
     private var legacyDefaultsDomain: String!
 
     override func setUpWithError() throws {
@@ -17,16 +16,11 @@ final class LegacyInstallMigrationTests: XCTestCase {
             .appendingPathComponent("LimitLifeboatMigrationTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false)
 
-        defaultsSuite = "com.limitlifeboat.tests.destination.\(UUID().uuidString)"
-        legacyDefaultsDomain = "com.limitlifeboat.tests.legacy.\(UUID().uuidString)"
-        defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsSuite))
-        defaults.removePersistentDomain(forName: defaultsSuite)
-        defaults.removePersistentDomain(forName: legacyDefaultsDomain)
+        defaults = try temporaryDefaults()
+        legacyDefaultsDomain = try temporaryDefaultsDomain("legacy")
     }
 
     override func tearDownWithError() throws {
-        defaults?.removePersistentDomain(forName: defaultsSuite)
-        defaults?.removePersistentDomain(forName: legacyDefaultsDomain)
         try? FileManager.default.removeItem(at: base)
     }
 

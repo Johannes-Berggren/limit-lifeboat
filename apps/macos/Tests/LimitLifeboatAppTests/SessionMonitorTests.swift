@@ -19,7 +19,7 @@ final class SessionMonitorTests: XCTestCase {
     /// One real scan of this machine: it must publish a reading and write the
     /// state file the Claude Code hook reads, without needing a usage refresh.
     func testScanPublishesStateForTheHook() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SessionMonitorTests-\(UUID().uuidString)"))
+        let defaults = try temporaryDefaults()
         let monitor = SessionMonitor(
             settings: SettingsStore(defaults: defaults),
             stateDirectory: directory,
@@ -43,7 +43,7 @@ final class SessionMonitorTests: XCTestCase {
     }
 
     func testScanFeedsTheMemoryGraphOnlyWhenEnabled() async throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SessionMonitorTests-\(UUID().uuidString)"))
+        let defaults = try temporaryDefaults()
         let settings = SettingsStore(defaults: defaults)
         XCTAssertFalse(settings.memoryGraphEnabled)
         settings.memoryGraphEnabled = true
@@ -64,7 +64,7 @@ final class SessionMonitorTests: XCTestCase {
     /// calls `resumeAll` from there; a no-op that still published pinned the
     /// main thread at full CPU.
     func testResumeAllWithNothingToResumeDoesNotPublish() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "SessionMonitorTests-\(UUID().uuidString)"))
+        let defaults = try temporaryDefaults()
         let monitor = SessionMonitor(
             settings: SettingsStore(defaults: defaults),
             stateDirectory: directory,

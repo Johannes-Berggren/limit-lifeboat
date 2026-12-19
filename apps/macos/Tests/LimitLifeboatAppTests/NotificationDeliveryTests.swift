@@ -62,9 +62,7 @@ final class NotificationDeliveryTests: XCTestCase {
     }
 
     func testDismissalSurvivesARelaunchAndClearsOnceAllowed() async throws {
-        let suiteName = "NotificationDeliveryTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try temporaryDefaults()
 
         let first = await NotificationPermissionModel(defaults: defaults) { .blocked }
         await first.refreshNow()
@@ -90,9 +88,7 @@ final class NotificationDeliveryTests: XCTestCase {
     }
 
     func testWithoutAReadingNothingIsShownOrForgotten() async throws {
-        let suiteName = "NotificationDeliveryTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try temporaryDefaults()
         defaults.set(true, forKey: NotificationPermissionModel.dismissedKey)
 
         let model = await NotificationPermissionModel(defaults: defaults) { nil }
