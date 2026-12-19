@@ -24,7 +24,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
                 state: state,
                 settings: state.settings,
                 updater: state.updater,
-                sessions: state.sessionMonitor
+                sessions: state.sessionMonitor,
+                notifications: state.notificationPermission
             )
         )
 
@@ -94,6 +95,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         state.setAuthObservationInteractive(true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+        state.notificationPermission.refresh()
         state.refreshIfStale()
     }
 

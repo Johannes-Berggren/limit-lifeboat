@@ -1,4 +1,5 @@
 import Foundation
+import LimitLifeboatAppWorkflows
 import LimitLifeboatCore
 import OSLog
 
@@ -11,7 +12,8 @@ import OSLog
 enum DiagnosticsReport {
     static func generate(
         now: Date = Date(),
-        applicationSupportDirectory: URL? = nil
+        applicationSupportDirectory: URL? = nil,
+        notificationDelivery: NotificationDelivery? = nil
     ) throws -> String {
         let store = try OSLogStore(scope: .currentProcessIdentifier)
         let formatter = ISO8601DateFormatter()
@@ -19,6 +21,7 @@ enum DiagnosticsReport {
             "Limit Lifeboat diagnostics",
             "Version: \(AppInfo.version)",
             "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "Notifications: \(notificationDelivery?.rawValue ?? "unknown")",
             "Generated: \(formatter.string(from: now))",
             ""
         ]

@@ -16,6 +16,7 @@ final class SettingsWindowController {
                     updater: state.updater,
                     sessionMonitor: state.sessionMonitor,
                     budgetMode: state.budgetMode,
+                    notifications: state.notificationPermission,
                     exportUsageHistory: { [weak state] in state?.exportAllUsageHistoryCSV() },
                     applicationSupportDirectory: state.applicationSupportDirectory
                 )
@@ -94,6 +95,7 @@ struct SettingsView: View {
     @ObservedObject var updater: AppUpdater
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var budgetMode: BudgetModeModel
+    @ObservedObject var notifications: NotificationPermissionModel
     /// Optional so previews and tests can construct the view without an
     /// AppState behind it.
     var exportUsageHistory: (() -> Void)? = nil
@@ -171,6 +173,12 @@ struct SettingsView: View {
                     }
 
                     Section("Notifications") {
+                        if let delivery = notifications.notice.delivery, delivery.needsAttention {
+                            NotificationSettingsWarning(
+                                delivery: delivery,
+                                openSystemSettings: { notifications.openSystemSettings() }
+                            )
+                        }
                         Toggle("Warn when included usage nears its limit", isOn: $settings.usageAlertsEnabled)
                         Toggle("Alert when an account's quota is likely back", isOn: $settings.resetAlertsEnabled)
                         Toggle("Also alert for the short session window (~5h)", isOn: $settings.sessionWindowAlertsEnabled)
@@ -579,6 +587,12 @@ struct SettingsView: View {
         .animation(reduceMotion ? nil : DS.Motion.standard, value: launchAtLoginMessage)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: updater.availableVersion)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: diagnosticsMessage)
+        .animation(reduceMotion ? nil : DS.Motion.standard, value: notifications.notice)
+        .onAppear { notifications.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Coming back from System Settings.
+            notifications.refresh()
+        }
     }
 
     private func copyDiagnostics() {
@@ -588,8 +602,13 @@ struct SettingsView: View {
                 // Reading the log store can take a moment; keep it off the
                 // main actor so the window stays responsive.
                 let directory = applicationSupportDirectory
+                await notifications.refreshNow()
+                let delivery = notifications.notice.delivery
                 let report = try await Task.detached(priority: .userInitiated) {
-                    try DiagnosticsReport.generate(applicationSupportDirectory: directory)
+                    try DiagnosticsReport.generate(
+                        applicationSupportDirectory: directory,
+                        notificationDelivery: delivery
+                    )
                 }.value
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(report, forType: .string)

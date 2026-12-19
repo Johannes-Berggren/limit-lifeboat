@@ -7,6 +7,7 @@ struct MenuRootView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var updater: AppUpdater
     @ObservedObject var sessions: SessionMonitor
+    @ObservedObject var notifications: NotificationPermissionModel
     @State private var expandedAccounts: [Provider: UUID] = [:]
     @State private var sessionPolicyNow = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,6 +28,14 @@ struct MenuRootView: View {
                         if let shortfall = state.shortfall {
                             shortfallBanner(shortfall)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                        if notifications.notice.showsInMenu, let delivery = notifications.notice.delivery {
+                            NotificationNoticeView(
+                                delivery: delivery,
+                                openSystemSettings: { notifications.openSystemSettings() },
+                                dismiss: { notifications.dismissNotice() }
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                         // Tight memory is urgent enough to lead; otherwise the
                         // session list trails the accounts it is secondary to.
@@ -54,6 +63,7 @@ struct MenuRootView: View {
         .frame(width: DS.Popover.width, height: DS.Popover.height)
         .tint(DS.accent)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: state.shortfall)
+        .animation(reduceMotion ? nil : DS.Motion.standard, value: notifications.notice)
         .onAppear { sessionPolicyNow = Date() }
         .onReceive(sessionTicker) { sessionPolicyNow = $0 }
     }

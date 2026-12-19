@@ -352,7 +352,10 @@ final class UsageAlertController {
             content.userInfo = userInfo
         }
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(request) { error in
+            guard let error else { return }
+            AppLog.notifications.error("macOS refused a notification: \(error.localizedDescription, privacy: .public)")
+        }
         NSApplication.shared.requestUserAttention(.informationalRequest)
     }
 
@@ -408,14 +411,21 @@ final class UsageAlertController {
         )
     }
 
-    func requestAuthorization() {
+    /// `onAnswer` runs on the main actor once macOS has an answer, which is
+    /// immediately on every launch after the first.
+    func requestAuthorization(onAnswer: @escaping @MainActor @Sendable () -> Void) {
         // UNUserNotificationCenter requires a real bundle; guard so an
         // unbundled `swift run` does not crash at startup.
         guard Bundle.main.bundleIdentifier != nil else {
             return
         }
         let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        center.requestAuthorization(options: [.alert, .sound]) { _, error in
+            if let error {
+                AppLog.notifications.error("Notification permission request failed: \(error.localizedDescription, privacy: .public)")
+            }
+            Task { @MainActor in onAnswer() }
+        }
         let switchToBest = UNNotificationCategory(
             identifier: NotificationSwitchAction.categoryBest,
             actions: [

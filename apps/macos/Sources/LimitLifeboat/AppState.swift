@@ -92,6 +92,7 @@ final class AppState: ObservableObject {
     private let codexAuthPreflightService = CodexAuthPreflightService()
     private let dashboardWindowManager = DashboardWindowManager()
     private let usageAlertController = UsageAlertController()
+    let notificationPermission = NotificationPermissionModel()
     private let resetAlertPlanner = ResetAlertPlanner()
     private let historyStore: UsageHistoryStore?
     private let eventStore: AppEventStore
@@ -282,7 +283,9 @@ final class AppState: ObservableObject {
             }
             self.recomputeAllEstimates()
         }
-        usageAlertController.requestAuthorization()
+        usageAlertController.requestAuthorization { [weak self] in
+            self?.notificationPermission.refresh()
+        }
         observeWake()
         authStateMonitor = AuthStateMonitor { [weak self] provider in
             Task { @MainActor [weak self] in
