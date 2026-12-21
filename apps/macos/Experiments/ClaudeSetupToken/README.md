@@ -1,9 +1,9 @@
 # Claude setup token experiment
 
-Can two Macs run Claude Code with the same setup token and still keep separate
-local logins? This experiment checks credential selection and what Lifeboat
-can verify before it trusts an account. It adds no sync service or storage.
-The packaged app and companion CLI exclude the probe.
+We tested two questions separately. Can Claude Code run a real prompt using
+only a setup token? Can two Macs deliver and replace an encrypted test value?
+Both checks passed. **No real credential crossed devices.** The packaged
+app and companion CLI exclude both experiments.
 
 ## Live results
 
@@ -13,10 +13,54 @@ were denied.** Neither token could confirm which membership was authorized.
 
 The probe groups HTTP 403 and HTTP 401 with `insufficient_scope` into the
 same result. It did not retain the exact response. Neither attempt reached
-the UUID comparison or usage request. We made no live model calls and
-transferred no tokens between devices. The result rules out automatic
-linking through this check. Whether a host can run a model with the token
-is a separate question.
+the UUID comparison or usage request. This check cannot establish membership
+for automatic linking.
+
+A separate live test on 2.1.337 used a fresh browser approval targeting Max.
+We started with an empty temporary home and config directory, checked that
+`auth status` reported no login and supplied the new token only through
+`CLAUDE_CODE_OAUTH_TOKEN` in the child environment. The CLI selected
+`oauth_token`. One print-mode turn with `--model haiku`, tools and MCP
+disabled, and session persistence off returned the exact random challenge.
+Without the override the isolated CLI again reported no login. This tests
+the standalone CLI. It does not verify billing identity or a host integration.
+
+## Two-Mac pairing demo
+
+The demo generates a fresh 256-bit random fixture for each delivery. It
+cannot import a credential or launch Claude. It uses [CryptoKit HPKE](https://developer.apple.com/documentation/cryptokit/hpke)
+in authenticated mode with a fresh context for each update. Both device
+keys are ephemeral. A single pairing covers one sender and one receiver.
+
+Build on each Mac from the repository root.
+
+```sh
+swift build --package-path apps/macos --disable-keychain --product LifeboatPairingDemo
+demo="$(swift build --package-path apps/macos --show-bin-path)/LifeboatPairingDemo"
+```
+
+1. Run `"$demo" send` on one Mac and `"$demo" receive` on the other.
+2. Exchange the two public keys. Paste just the value after `Public key`.
+   Compare the codes directly on both screens or over a separate trusted
+   channel. If they match, enter the other Mac's code on each Mac.
+3. Enter `issue` on the sender. Copy just the value after `Packet` to the
+   receiver. The revision and fingerprint should match on both Macs.
+4. Issue a replacement. Replay the first packet and check `status` on the
+   receiver. It should reject the replay and keep the replacement.
+5. Enter `remove` and deliver the removal packet. Check that `status` says
+   `Active none`. Enter `quit` on both devices.
+
+We ran this across two Macs and compared the codes through their enrolled
+host sessions. Both receipts matched. Altering a packet or replaying an
+old one left the current fixture intact. Replaying the replacement after
+removal failed.
+
+The receiver accepts only newer authenticated revisions. Fixtures expire
+after ten minutes with up to one minute of clock skew into the future.
+Removal remains valid if delayed. Each process holds its state in memory
+and restarting requires a fresh pairing. This demo assumes a trusted way
+to compare codes and makes no guarantee that a relay delivers removal.
+It cannot revoke an authorization at the provider.
 
 ## What works offline
 
@@ -42,10 +86,10 @@ The following checks passed on Claude Code 2.1.353.
   `authMethod=oauth_token`, no account or organization and no login end
   date. An API key took precedence in the status check.
 
-This covers CLI behavior against a test server. Live model requests, host
-integration, interactive sessions and actual device pairing are separate
-checks. The Swift tests simulate profile and usage responses,
-including two memberships with the same email and account UUID.
+The Swift tests simulate profile and usage responses, including two
+memberships with the same email and account UUID. They also check pairing,
+wrong-device delivery, packet integrity, missed deliveries, expiration,
+replacement and replay after removal.
 
 ## Check one membership locally
 
@@ -90,7 +134,7 @@ Discarding a local copy leaves the provider authorization in place.
 
 Keep verified Lifeboat accounts and their rotating refresh tokens on each
 Mac. An optional, separate setup token could serve explicitly selected
-automation jobs if a live launch test succeeds.
+automation jobs.
 
 1. **Pair devices.** Each Mac generates a device key and keeps its private
    key in the local Keychain. A Lifeboat account identifies the owner's

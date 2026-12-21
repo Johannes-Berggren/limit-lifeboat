@@ -55,9 +55,15 @@ let package = Package(
             dependencies: ["LimitLifeboatCore"],
             path: "Experiments/ClaudeSetupToken/Sources"
         ),
+        // Synthetic transfers only. No dependency on Core, the login probe
+        // or any provider credential store.
+        .executableTarget(
+            name: "LifeboatPairingDemo",
+            path: "Experiments/ClaudeSetupToken/Pairing"
+        ),
         .testTarget(
             name: "ClaudeSetupTokenProbeTests",
-            dependencies: ["ClaudeSetupTokenProbe", "LimitLifeboatCore"],
+            dependencies: ["ClaudeSetupTokenProbe", "LifeboatPairingDemo", "LimitLifeboatCore"],
             path: "Experiments/ClaudeSetupToken/Tests"
         ),
         .testTarget(
