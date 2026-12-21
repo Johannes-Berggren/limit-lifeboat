@@ -48,6 +48,18 @@ let package = Package(
             name: "LimitLifeboatCLI",
             dependencies: ["LimitLifeboatCore"]
         ),
+        // Developer experiment only. Neither shipped executable links the
+        // probe, and package-app.sh does not install it.
+        .executableTarget(
+            name: "ClaudeSetupTokenProbe",
+            dependencies: ["LimitLifeboatCore"],
+            path: "Experiments/ClaudeSetupToken/Sources"
+        ),
+        .testTarget(
+            name: "ClaudeSetupTokenProbeTests",
+            dependencies: ["ClaudeSetupTokenProbe", "LimitLifeboatCore"],
+            path: "Experiments/ClaudeSetupToken/Tests"
+        ),
         .testTarget(
             name: "LimitLifeboatCoreTests",
             dependencies: ["LimitLifeboatCore"]
