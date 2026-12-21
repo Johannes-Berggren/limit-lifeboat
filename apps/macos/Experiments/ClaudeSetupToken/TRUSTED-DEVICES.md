@@ -1,11 +1,91 @@
 # Sharing one named Claude setup token across your Macs
 
-**Design proposal.** The current [launcher](README.md#launch-by-name) keeps
-names in memory. The [pairing demo](README.md#two-mac-pairing-demo) sends
-random values. No service, Keychain vault or connection between the two
-experiments exists yet.
+## Try the development app
 
-## What the owner does
+Open **Settings → Trusted Macs → Manage trusted Macs** in Limit Lifeboat
+Dev on each Mac. This preview uses manually exchanged codes. No Lifeboat
+server, automatic sync, passkey account or bb integration is required or
+implemented. The installed distribution app and its saved logins stay separate.
+
+1. On both Macs choose **Pair another Mac**, label the other device and exchange
+   invitation codes. Use a trusted channel. Compare all six groups on the two
+   screens, cancel on any difference and confirm the match on each Mac. Exchange
+   confirmation codes, then choose **Trust** on each Mac. Finish within ten minutes.
+2. Give the local automation token a short name and choose **Save in Keychain**.
+   Standard development builds offer only two built-in samples. A provisioned
+   private preview accepts a [Claude setup token](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token)
+   through a secure field. Never paste it into a code field, a chat or a shell.
+3. Select **Offer access** beside one Mac. Copy the encrypted offer. The receiving
+   Mac pastes it in **Exchange codes**, chooses **Review**, checks the name and
+   sender, then confirms. Return the reply the same way. Offers contain no token.
+4. Select **Send token** and approve the destination. Private sends also require
+   local macOS authentication. Deliver the encrypted code and return the receipt.
+   **Delivered** means the recipient saved it. A missing receipt leaves the sender
+   waiting. To retry, create a fresh code. A newer revision supersedes older ones.
+5. **Replace** changes the local token. Send the update to each approved Mac.
+   **Stop sharing** generates a removal code. Return its receipt to confirm.
+   **Forget** drops a pairing and its incoming tokens locally. Neither action can
+   recall an offline copy or revoke access at Claude. Revoke any exposed tokens.
+6. In the private preview **Run** sends one isolated Haiku prompt through the
+   signed native CLI. This can use subscription quota. The launcher disables tools,
+   checks the selected credential type and never changes the normal Claude login.
+   A reported 401 disables that token locally. Account labels remain unverified.
+
+### Storage and signing
+
+Ordinary development builds use an isolated sample service in the file-based
+login Keychain. The sample vault validates a fixed list of synthetic strings
+on write, import and read. It cannot launch a live job. Sample devices cannot
+pair with private devices.
+
+For the private preview use a matching Apple Development identity and a
+macOS development profile covering this device, the development bundle ID
+and its Keychain group. Run from the repository root.
+
+```sh
+LIFEBOAT_SHARING_PROFILE="/path/to/development.provisionprofile" apps/macos/scripts/package-app.sh
+```
+
+The script embeds the profile and signs the development app with its own
+Keychain access group. Keep the profile out of source control. The app checks
+the running executable and signing team before accessing this group. It
+explicitly requests the [data protection Keychain](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
+with synchronization off and [access while unlocked on this Mac](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly).
+A failed read or write stops the operation. There is no downgrade to the
+sample store. Closing the sheet discards the draft and unsent codes.
+
+For this small preview, each Mac keeps its pair keys, named setup tokens,
+grants and revision counters in one binary property list inside a single
+Keychain item. An update matches the previous revision tag and replaces the
+whole record before returning a receipt. The preview limits the encoded
+record to 3,900 bytes. An oversized update leaves the prior record intact.
+Each pair uses fresh keys. The comparison code covers both public keys,
+timestamps, mode and protocol version. Authenticated HPKE binds each
+confirmation and transfer to the pair, direction and purpose.
+
+### Test evidence and limits
+
+A two-Mac test used [the test driver](DeviceTest/DeviceTest.swift) compiled
+with the app's sharing sources in isolated, random Keychain namespaces.
+Both Macs kept trust after restarting the driver. The receiving Mac used the
+selected sample in Claude Code against a sandboxed loopback server before
+and after replacement. It rejected tampering, stale messages and launch
+after removal. The test deleted its Keychain entries on both Macs.
+
+The test exercised the app's storage, protocol and runner directly. It did
+not automate the SwiftUI controls. The provisioned development app was signed
+and verified. The protected store denied a test write on the locked Studio.
+The Air had no matching profile. Successful unlocked private storage on both
+Macs still needs verification with test data. Keep real tokens out of the
+preview until then.
+
+## Proposed account service
+
+The remaining sections describe the longer-term design. The current preview
+uses the manual flow above. A relay would replace code transfer and add
+background delivery, per-record storage, retries and account recovery.
+
+### What the owner does
 
 1. **Name a token on the first Mac.** In a separate “Automation” section,
    choose “Add setup token”, approve Claude's browser flow once and name the
@@ -29,7 +109,7 @@ credential. It gets no authority to enroll another Mac for that token.
 Anyone controlling the unlocked recipient may still copy a bearer credential.
 Only pair personally controlled, trusted devices.
 
-## Trust and delivery
+### Trust and delivery
 
 ```text
 Issuing Mac                 Lifeboat relay                Receiving Mac
@@ -81,16 +161,15 @@ the relay can lie, replay messages, drop them or return stale device lists.
   delivery expiry from token expiry. A delayed authenticated removal still
   closes the grant. The relay cannot guarantee delivery or remote erasure.
 
-## Local storage and launch boundary
+### Local storage and launch boundary
 
 Use the signed app in the user's login session as the only vault owner.
 Target the [macOS data protection Keychain](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)
 explicitly with `kSecUseDataProtectionKeychain`, a provisioned app-only
 access group, `kSecAttrSynchronizable = false` and
 [`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly).
-Keep development and distribution services separate. The [current app
-entitlements](../../Packaging/LimitLifeboat.entitlements) do not declare this
-access group. Verify provisioning and locked-device behavior on two signed
+Keep development and distribution services separate. The [base app entitlements](../../Packaging/LimitLifeboat.entitlements) omit this
+access group. Only the provisioned preview adds it during packaging. Verify provisioning and locked-device behavior on two signed
 development builds before accepting real secrets. Fail closed if unavailable.
 
 | Keychain record | Protected value | Write rule |
@@ -116,7 +195,7 @@ through inherited environments. Treat a child environment as sensitive.
 A compromised local account, debugger, or malicious host can expose it.
 Keep tools off until child-process isolation has been verified.
 
-## Replacement, loss and recovery
+### Replacement, loss and recovery
 
 | Event | What the user sees and what changes |
 | --- | --- |
@@ -133,7 +212,7 @@ store, automatic switching and usage records outside this feature. The
 give several credential sources precedence over a setup token. Reject
 conflicting configuration and verify selection before sending any prompt.
 
-## Evidence required before using real tokens
+### Evidence required before using real tokens
 
 Use synthetic values for every test below. The interactive demo already
 covers wrong-device delivery, packet damage, replay and replacement.

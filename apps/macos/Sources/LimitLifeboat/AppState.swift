@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import LimitLifeboatAppWorkflows
 import LimitLifeboatCore
+import LimitLifeboatSharing
 import os
 import Security
 
@@ -78,6 +79,7 @@ final class AppState: ObservableObject {
     var applicationSupportDirectory: URL { repository.applicationSupportDirectory }
     private let cliSwitcher: CLISwitcher
     private let claudeRotationRecoveryStore: ClaudeRotationRecoveryStoring
+    let sharingVault: SharingVault?
     private let codeSignatureStatus: ApplicationCodeSignatureStatus
     private let parser = UsageTextParser()
     private let identityExtractor = AccountIdentityExtractor()
@@ -236,12 +238,14 @@ final class AppState: ObservableObject {
         claudeRotationRecoveryStore: ClaudeRotationRecoveryStoring = KeychainClaudeRotationRecoveryStore(),
         claudeRefreshCoordinator: ClaudeOAuthRefreshCoordinator = ClaudeOAuthRefreshCoordinator(),
         settings: SettingsStore? = nil,
+        sharingVault: SharingVault? = nil,
         codeSignatureStatus: ApplicationCodeSignatureStatus = .unsupported
     ) throws {
         self.repository = repository
         self.cliSwitcher = cliSwitcher
         self.claudeRotationRecoveryStore = claudeRotationRecoveryStore
         self.claudeRefreshCoordinator = claudeRefreshCoordinator
+        self.sharingVault = sharingVault
         self.codeSignatureStatus = codeSignatureStatus
         self.claudeUsageService = ClaudeAccountUsageService(
             credentials: cliSwitcher,

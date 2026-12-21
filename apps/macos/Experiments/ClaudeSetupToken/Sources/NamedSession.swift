@@ -1,4 +1,5 @@
 import Foundation
+import LimitLifeboatSharing
 
 /// One terminal session, with no implicit selection or connection to saved profiles.
 struct NamedSession {
@@ -58,7 +59,7 @@ struct NamedSession {
             guard replacing == (tokens[name] != nil) else {
                 return replacing ? "Unknown name." : "Name in use. Use replace to change its token."
             }
-            guard let token = input(), SetupTokenCheck.isPlausible(token) else {
+            guard let token = input(), ClaudeTurn.isPlausible(token) else {
                 return "Invalid setup token. Nothing changed."
             }
             tokens[name] = token
@@ -86,9 +87,4 @@ struct NamedSession {
         }
     }
 
-}
-
-enum SyntheticToken: String, CaseIterable {
-    case personal, team, refused
-    var value: String { "sk-ant-oat01-fixture-\(rawValue)" }
 }

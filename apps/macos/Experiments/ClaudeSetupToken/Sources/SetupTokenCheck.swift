@@ -1,4 +1,5 @@
 import Foundation
+import LimitLifeboatSharing
 import LimitLifeboatCore
 
 /// Local profile IDs differ across installations. Even an exact account UUID
@@ -38,16 +39,8 @@ struct SetupTokenCheck {
 
     let client: ClaudeUsageAPIClient
 
-    // Format is only a guard against pasting an unrelated secret. Even
-    // 'claude auth status' accepts a made-up token without contacting anyone.
-    static func isPlausible(_ token: String) -> Bool {
-        let prefix = "sk-ant-oat01-"
-        return token.hasPrefix(prefix) && token.utf8.count > prefix.utf8.count && token.utf8.count < 4095
-            && token.utf8.allSatisfy { (33...126).contains($0) }
-    }
-
     func check(token: String, expected: ClaudeMembership) async -> Outcome {
-        guard Self.isPlausible(token) else { return .invalidInput }
+        guard ClaudeTurn.isPlausible(token) else { return .invalidInput }
         do {
             let info = try await client.fetchAccountInfo(accessToken: token)
             guard let actual = ClaudeMembership(info.identity) else { return .missingIdentity }

@@ -1,5 +1,6 @@
 import AppKit
 import LimitLifeboatCore
+import LimitLifeboatSharing
 import ServiceManagement
 import UserNotifications
 
@@ -97,10 +98,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 claudeCLICredentialSource: claudeCredentials,
                 requiresClaudeOAuthLease: true
             )
+            // Opening the sheet is the first vault read. Distribution builds
+            // never construct a vault, even with a modified preferences file.
+            let sharingVault: SharingVault?
+            if applicationVariant == .development {
+                let group = Bundle.main.object(forInfoDictionaryKey: "LimitLifeboatSharingGroup") as? String
+                sharingVault = SharingVault(namespace: applicationVariant.bundleIdentifier, group: group,
+                                            synthetic: group == nil) {
+                    try validateCredentialAccess()
+                    if let group {
+                        guard case .appleDevelopment(let team) = codeSignatureStatus,
+                              group == team + "." + applicationVariant.bundleIdentifier else { throw SharingError.locked }
+                    }
+                }
+            } else {
+                sharingVault = nil
+            }
             let state = try AppState(
                 repository: repository,
                 cliSwitcher: switcher,
                 claudeRotationRecoveryStore: claudeRotationRecoveryStore,
+                sharingVault: sharingVault,
                 codeSignatureStatus: codeSignatureStatus
             )
             self.state = state

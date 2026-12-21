@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import LimitLifeboatSharing
 import LimitLifeboatCore
 
 /// The manual check sends only read requests to the two existing provider

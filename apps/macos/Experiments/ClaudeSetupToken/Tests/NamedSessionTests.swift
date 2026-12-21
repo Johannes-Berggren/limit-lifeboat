@@ -1,4 +1,5 @@
 import Foundation
+import LimitLifeboatSharing
 import XCTest
 @testable import ClaudeSetupTokenProbe
 

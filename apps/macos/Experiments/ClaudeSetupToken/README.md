@@ -3,9 +3,11 @@
 The developer probe can launch one Claude Code prompt at a time with a
 [manually named setup token](#launch-by-name). A separate [two-Mac
 demo](#two-mac-pairing-demo) can deliver and replace encrypted test values.
-**No real credential crossed devices.** The packaged app and companion CLI
-exclude both experiments. See the [trusted-device and storage design](TRUSTED-DEVICES.md)
-for the proposed path to persistent sharing.
+**No real credential crossed devices.** The development app now includes
+[Trusted Macs](TRUSTED-DEVICES.md#try-the-development-app), a separate
+Settings sheet with persistent Keychain storage. The launcher and app use
+the same isolated Claude Code runner. The command-line experiments are
+excluded from the bundle. Distribution builds do not enable sharing.
 
 ## Live results
 
@@ -74,7 +76,7 @@ system policy and the signed binary. It places the selected token in the
 child environment, which a local observer with sufficient privileges could
 read. Temporary directories are removed on normal return. Abrupt termination
 can leave files behind. Swift does not guarantee erasure of all memory copies.
-There is no persistent vault, interactive coding session or host integration.
+This terminal experiment has no persistent vault, interactive coding session or host integration.
 
 ## Two-Mac pairing demo
 
