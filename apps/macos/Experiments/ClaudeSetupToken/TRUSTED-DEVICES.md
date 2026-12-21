@@ -63,6 +63,48 @@ Each pair uses fresh keys. The comparison code covers both public keys,
 timestamps, mode and protocol version. Authenticated HPKE binds each
 confirmation and transfer to the pair, direction and purpose.
 
+### Check protected storage with samples
+
+Use [protected_test.py](DeviceTest/protected_test.py) on Apple silicon Macs
+with the command line tools installed. Create a [Mac development profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/)
+covering both devices, the signing identity, and the test bundle
+`com.limitlifeboat.test.protected` with its matching Keychain group.
+A matching wildcard profile also works. Build once on the signing Mac
+from the repository root. Use a new output directory outside the checkout.
+
+```sh
+driver=apps/macos/Experiments/ClaudeSetupToken/DeviceTest/protected_test.py
+out="$(mktemp -d -t lifeboat-test)"
+cp "$driver" "$out/"
+/usr/bin/python3 "$driver" build "/path/to/development.provisionprofile" "$out/LifeboatKeychainTest.app"
+printf '%s\n' "$out"
+```
+
+Copy the complete output directory over a trusted channel to the other Mac.
+Keep it private because the embedded profile lists registered devices. Leave
+the signing key on the build Mac. In that directory on **each** Mac run
+
+```sh
+/usr/bin/python3 protected_test.py check ./LifeboatKeychainTest.app
+/usr/bin/python3 protected_test.py test ./LifeboatKeychainTest.app
+```
+
+`check` verifies local device coverage, signature, certificate and exact
+entitlements without opening the vault. Run `test` in an unlocked login
+session. It repeats the checks, writes and replaces a built-in sample,
+rejects a stale write, reopens the item in a new process and deletes it.
+Only the final PASS confirms the full test. A failed cleanup prints a test
+ID. After unlocking, use that ID in the same directory to retry cleanup.
+
+```sh
+printf 'clean\nquit\n' | ./LifeboatKeychainTest.app/Contents/MacOS/DeviceTest "<test-id>"
+```
+
+Look for `Result clean`. The signed driver also accepts the original
+two-Mac commands with a fresh UUID per Mac. It always uses an isolated
+sample namespace and the test group. It never opens the app's private
+vault. The self-test needs no Claude login or network service.
+
 ### Test evidence and limits
 
 A two-Mac test used [the test driver](DeviceTest/DeviceTest.swift) compiled
@@ -84,6 +126,9 @@ preview until then.
 The remaining sections describe the longer-term design. The current preview
 uses the manual flow above. A relay would replace code transfer and add
 background delivery, per-record storage, retries and account recovery.
+
+See [Automatic delivery](AUTOMATIC-DELIVERY.md) for the proposed mailbox
+protocol, crash recovery, handling of offline devices and rollout checks.
 
 ### What the owner does
 
