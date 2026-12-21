@@ -17,6 +17,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "LimitLifeboatCore"),
+        .target(name: "LimitLifeboatSharing"),
         .target(
             name: "LimitLifeboatAppWorkflows",
             dependencies: ["LimitLifeboatCore"]
@@ -26,6 +27,7 @@ let package = Package(
             dependencies: [
                 "LimitLifeboatCore",
                 "LimitLifeboatAppWorkflows",
+                "LimitLifeboatSharing",
                 .product(name: "Sparkle", package: "Sparkle")
             ],
             linkerSettings: [
@@ -48,6 +50,24 @@ let package = Package(
             name: "LimitLifeboatCLI",
             dependencies: ["LimitLifeboatCore"]
         ),
+        // Developer experiment only. Neither shipped executable links the
+        // probe, and package-app.sh does not install it.
+        .executableTarget(
+            name: "ClaudeSetupTokenProbe",
+            dependencies: ["LimitLifeboatCore", "LimitLifeboatSharing"],
+            path: "Experiments/ClaudeSetupToken/Sources"
+        ),
+        // Synthetic transfers only. No dependency on Core, the login probe
+        // or any provider credential store.
+        .executableTarget(
+            name: "LifeboatPairingDemo",
+            path: "Experiments/ClaudeSetupToken/Pairing"
+        ),
+        .testTarget(
+            name: "ClaudeSetupTokenProbeTests",
+            dependencies: ["ClaudeSetupTokenProbe", "LifeboatPairingDemo", "LimitLifeboatCore", "LimitLifeboatSharing"],
+            path: "Experiments/ClaudeSetupToken/Tests"
+        ),
         .testTarget(
             name: "LimitLifeboatCoreTests",
             dependencies: ["LimitLifeboatCore"]
@@ -64,6 +84,7 @@ let package = Package(
             dependencies: [
                 "LimitLifeboat",
                 "LimitLifeboatAppWorkflows",
+                "LimitLifeboatSharing",
                 "LimitLifeboatCore"
             ]
         )

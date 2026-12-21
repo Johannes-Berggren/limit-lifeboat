@@ -1,5 +1,6 @@
 import AppKit
 import LimitLifeboatCore
+import LimitLifeboatSharing
 import ServiceManagement
 import SwiftUI
 
@@ -17,6 +18,7 @@ final class SettingsWindowController {
                     sessionMonitor: state.sessionMonitor,
                     budgetMode: state.budgetMode,
                     notifications: state.notificationPermission,
+                    sharingVault: state.sharingVault,
                     exportUsageHistory: { [weak state] in state?.exportAllUsageHistoryCSV() },
                     applicationSupportDirectory: state.applicationSupportDirectory
                 )
@@ -96,6 +98,7 @@ struct SettingsView: View {
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var budgetMode: BudgetModeModel
     @ObservedObject var notifications: NotificationPermissionModel
+    var sharingVault: SharingVault? = nil
     /// Optional so previews and tests can construct the view without an
     /// AppState behind it.
     var exportUsageHistory: (() -> Void)? = nil
@@ -108,6 +111,7 @@ struct SettingsView: View {
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchAtLoginMessage: String?
     @State private var diagnosticsMessage: String?
+    @State private var showingTrustedMacs = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -129,6 +133,18 @@ struct SettingsView: View {
                 .padding(.bottom, DS.Spacing.sm)
 
                 Form {
+                    if sharingVault != nil {
+                        Section("Trusted Macs") {
+                            Button {
+                                showingTrustedMacs = true
+                            } label: {
+                                Label("Manage trusted Macs…", systemImage: "laptopcomputer")
+                            }
+                            Text("Pair your own Macs and choose which Claude automation tokens to share. Your normal logins stay separate.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Section("General") {
                         Picker("Refresh usage every", selection: $settings.refreshIntervalMinutes) {
                             ForEach(SettingsStore.refreshIntervalOptions, id: \.self) { minutes in
@@ -583,6 +599,9 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 460, idealWidth: 520, minHeight: 360)
+        .sheet(isPresented: $showingTrustedMacs) {
+            if let sharingVault { TrustedMacsView(vault: sharingVault) }
+        }
         .tint(DS.accent)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: launchAtLoginMessage)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: updater.availableVersion)

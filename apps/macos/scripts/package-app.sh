@@ -196,6 +196,25 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Opt into the protected preview only with a Mac development profile.
+# Ordinary development packages use a separate synthetic-only namespace.
+if [[ -n "${LIFEBOAT_SHARING_PROFILE:-}" ]]; then
+  if [[ "$APP_VARIANT" != development || "${SKIP_ADHOC_SIGN:-0}" == 1 || "${SIGN_IDENTITY:-}" == "-" ]]; then
+    echo "Trusted Macs requires a signed development build." >&2
+    exit 1
+  fi
+  team_id="$(security cms -D -i "$LIFEBOAT_SHARING_PROFILE" | plutil -extract TeamIdentifier.0 raw -o - -)"
+  [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || exit 1
+  group="$team_id.$BUNDLE_ID"
+  cp "$LIFEBOAT_SHARING_PROFILE" "$CONTENTS_DIR/embedded.provisionprofile"
+  cp "$ENTITLEMENTS" "$BUILD_DIR/Sharing.entitlements"
+  ENTITLEMENTS="$BUILD_DIR/Sharing.entitlements"
+  plutil -insert com\\.apple\\.application-identifier -string "$group" "$ENTITLEMENTS"
+  plutil -insert com\\.apple\\.developer\\.team-identifier -string "$team_id" "$ENTITLEMENTS"
+  plutil -insert keychain-access-groups -json "[\"$group\"]" "$ENTITLEMENTS"
+  plutil -insert LimitLifeboatSharingGroup -string "$group" "$CONTENTS_DIR/Info.plist"
+fi
+
 plutil -lint "$CONTENTS_DIR/Info.plist" >/dev/null
 
 if [[ "$(lipo -archs "$APP_EXECUTABLE")" != "arm64" ]]; then
@@ -231,6 +250,10 @@ if [[ "${SKIP_ADHOC_SIGN:-0}" != "1" ]]; then
     RESOLVED_SIGN_IDENTITY="-"
   fi
   if [[ "$RESOLVED_SIGN_IDENTITY" == "-" ]]; then
+    if [[ -n "${LIFEBOAT_SHARING_PROFILE:-}" ]]; then
+      echo "An Apple Development identity is required for the protected preview." >&2
+      exit 1
+    fi
     echo "Warning: no stable signing identity selected for the $APP_VARIANT variant; using ad-hoc signing." >&2
     if [[ "$APP_VARIANT" == "development" ]]; then
       echo "This build cannot claim durable Keychain authorization; approvals may not survive the next rebuild. Set SIGN_IDENTITY to an Apple Development identity." >&2
