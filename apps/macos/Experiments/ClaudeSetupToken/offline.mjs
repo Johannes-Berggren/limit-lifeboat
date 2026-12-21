@@ -2,7 +2,7 @@
 // Exercise the installed Claude Code binary, including its actual HTTP headers.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 const exec = promisify(execFile);
 const binary = process.argv[2];
 assert(binary && isAbsolute(binary), "Pass the absolute path of the Claude Code executable.");
+const launcher = process.argv[3];
+if (launcher) assert(isAbsolute(launcher), "Pass the absolute path of ClaudeSetupTokenProbe.");
 
 const tokens = {
   personal: "sk-ant-oat01-fixture-personal",
@@ -113,6 +115,37 @@ async function turn(home, profile, stream = false) {
   }
 }
 
+async function namedSession(home) {
+  const commands = [
+    "add home", "personal", "add office", "team", "list",
+    "run home", "run office", "run home",
+    "replace home", "team", "run home",
+    "replace office", "refused", "run office", "run office",
+    "remove home", "run home", "list", "quit",
+  ];
+  const child = exec("/usr/bin/sandbox-exec", [
+    "-p", sandbox, launcher, "--fixture-session", binary, String(port),
+  ], {
+    cwd: home, timeout: 90_000, killSignal: "SIGKILL",
+    env: { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
+  });
+  child.child.stdin.end(commands.join("\n") + "\n");
+  const { stdout, stderr } = await child;
+  assert(!/sk-ant-/.test(stdout + stderr), "Unexpected credential in launcher output");
+  assert(!readdirSync(home).some(name => name.startsWith("lifeboat-turn.")), "Launcher left a temporary home");
+  assert.match(stdout, /home \(unverified\)\noffice \(unverified\)/);
+  assert.match(stdout, /Credential rejected\. Removed office from this session\. No fallback\./);
+  assert.equal(stdout.match(/Unknown name\./g)?.length, 2);
+  assert.match(stdout, /No names\./);
+  assert.deepEqual(observed.slice(0, 4), ["personal", "team", "personal", "team"]);
+  assert(observed.length > 4 && observed.slice(4).every(label => label === "refused"));
+  const answers = [...stdout.matchAll(/Claude \[(\w+), unverified\]\n(\w+)/g)];
+  assert.deepEqual(answers.map(([, name, result]) => [name, result]), [
+    ["home", "personal"], ["office", "team"], ["home", "personal"], ["home", "team"],
+  ]);
+  console.log("PASS  Named launches select and replace the requested token. Rejected and removed names stop working.");
+}
+
 try {
   const [primary, secondary] = homes;
   console.log((await claude(primary, ["--version"])).stdout.trim());
@@ -153,6 +186,11 @@ try {
   assert.equal((await status(secondary, {})).authMethod, "claude.ai");
   assert.equal(readFileSync(savedPath, "utf8"), saved);
   console.log("PASS  No fallback after rejection. The original synthetic login remains unchanged.");
+  if (launcher) {
+    observed.length = 0;
+    await namedSession(secondary);
+    assert.equal(readFileSync(savedPath, "utf8"), saved);
+  }
 } finally {
   server.close();
   for (const home of homes) rmSync(home, { recursive: true, force: true });

@@ -40,9 +40,33 @@ enum Probe {
             print("""
                 ClaudeSetupTokenProbe --inventory           Local metadata only
                 ClaudeSetupTokenProbe --check <profile-id>  Check a setup token with Anthropic
+                ClaudeSetupTokenProbe --session <claude>    Run prompts with temporary named tokens
                 Get the local profile ID from limit-lifeboat list --json.
+                For --session use the absolute path to the signed Claude Code binary.
                 Enter the token only at the hidden terminal prompt.
                 """)
+            return
+        }
+
+        // A manual label never refers to an installed Lifeboat profile.
+        if args.first == "--session" || args.first == "--fixture-session" {
+            let mode: ClaudeTurn.Mode
+            if args.count == 2, args[0] == "--session", isatty(STDIN_FILENO) == 1,
+               isatty(STDOUT_FILENO) == 1 {
+                mode = .live
+            } else if args.count == 3, args[0] == "--fixture-session",
+                      let port = UInt16(args[2]), port > 0, isatty(STDIN_FILENO) == 0 {
+                mode = .fixture(port)
+            } else {
+                fail("Use --session in a private terminal with the absolute path to Claude Code.")
+            }
+            do {
+                let turn = try ClaudeTurn(binary: args[1], mode: mode)
+                var session = NamedSession()
+                session.interact(turn: turn, readToken: readToken)
+            } catch {
+                fail("Check the signed Claude Code path and unset conflicting provider credentials or overrides.")
+            }
             return
         }
 

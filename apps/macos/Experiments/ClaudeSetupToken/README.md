@@ -1,9 +1,11 @@
 # Claude setup token experiment
 
-We tested two questions separately. Can Claude Code run a real prompt using
-only a setup token? Can two Macs deliver and replace an encrypted test value?
-Both checks passed. **No real credential crossed devices.** The packaged
-app and companion CLI exclude both experiments.
+The developer probe can launch one Claude Code prompt at a time with a
+[manually named setup token](#launch-by-name). A separate [two-Mac
+demo](#two-mac-pairing-demo) can deliver and replace encrypted test values.
+**No real credential crossed devices.** The packaged app and companion CLI
+exclude both experiments. See the [trusted-device and storage design](TRUSTED-DEVICES.md)
+for the proposed path to persistent sharing.
 
 ## Live results
 
@@ -24,6 +26,55 @@ We started with an empty temporary home and config directory, checked that
 disabled, and session persistence off returned the exact random challenge.
 Without the override the isolated CLI again reported no login. This tests
 the standalone CLI. It does not verify billing identity or a host integration.
+
+## Launch by name
+
+This opt-in terminal session is independent of installed Lifeboat accounts.
+There is no need to save a profile on this Mac. Choose short names such as
+`personal` and `work`. Each name represents a manually supplied token with
+**unverified membership**. It has no associated email, usage or billing
+information. Closing the launcher discards all names and local token references.
+
+For the synthetic test, skip to [What works offline](#what-works-offline).
+For a live session use a private terminal with the native, signed Claude Code
+binary. Each `run` submits a single Haiku prompt and can consume quota.
+
+```sh
+swift build --package-path apps/macos --disable-keychain --product ClaudeSetupTokenProbe
+probe="$(swift build --package-path apps/macos --show-bin-path)/ClaudeSetupTokenProbe"
+"$probe" --session "$(command -v claude)"
+```
+
+| Command at the launcher prompt | Effect |
+| --- | --- |
+| `add work` | At the hidden prompt, enter a [setup token](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token) for this name. |
+| `add personal` | Add a second token without changing the first. |
+| `list` | Show names and their unverified status. |
+| `run work` | Enter one line of up to 2,048 bytes at the prompt. |
+| `run personal` | Launch a new process with this selection. |
+| `replace work` | Enter a replacement at the hidden prompt. Invalid input leaves the old value intact. |
+| `remove work` | Forget that name locally. This leaves its authorization at Claude intact. |
+| `quit` | End the session. |
+
+Use lowercase ASCII letters, digits, dots, underscores and hyphens, starting
+with a letter, up to 48 characters. Never put tokens on command lines, in
+chat, in the prompt text or on shared clipboards.
+
+The launcher rejects conflicting provider variables and checks the native
+Claude Code Developer ID signature before starting a child. It uses a fresh
+temporary home and working directory for each turn, with a minimal environment.
+It checks that `auth status` selects `oauth_token` before sending the prompt
+over stdin. The [print-mode flags](https://code.claude.com/docs/en/cli-reference)
+disable tools, slash commands, session persistence and MCP discovery. A
+reported HTTP 401 removes only the rejected name. Other failures stop the
+turn. The launcher never retries with a different login.
+
+Use only on a trusted, personally controlled Mac. The probe trusts installed
+system policy and the signed binary. It places the selected token in the
+child environment, which a local observer with sufficient privileges could
+read. Temporary directories are removed on normal return. Abrupt termination
+can leave files behind. Swift does not guarantee erasure of all memory copies.
+There is no persistent vault, interactive coding session or host integration.
 
 ## Two-Mac pairing demo
 
@@ -67,8 +118,9 @@ It cannot revoke an authorization at the provider.
 Run from the repository root on macOS with Node 22+ and Claude Code installed.
 
 ```sh
-node apps/macos/Experiments/ClaudeSetupToken/offline.mjs "$(command -v claude)"
 swift test --package-path apps/macos --disable-keychain --filter ClaudeSetupTokenProbeTests
+probe="$(swift build --package-path apps/macos --show-bin-path)/ClaudeSetupTokenProbe"
+node apps/macos/Experiments/ClaudeSetupToken/offline.mjs "$(command -v claude)" "$probe"
 ```
 
 The Node script gives the installed CLI two temporary homes, synthetic
@@ -85,6 +137,10 @@ The following checks passed on Claude Code 2.1.353.
 - Even an invented token produced a successful `auth status` with
   `authMethod=oauth_token`, no account or organization and no login end
   date. An API key took precedence in the status check.
+- The named launcher selected the expected credential for four successful
+  turns, including a replacement. A synthetic 401 cleared only the rejected
+  name. Both rejected and manually removed names refused subsequent launches.
+  The fixture mode only accepts built-in test values and a fixed prompt.
 
 The Swift tests simulate profile and usage responses, including two
 memberships with the same email and account UUID. They also check pairing,
@@ -115,7 +171,7 @@ logs and shared clipboards. Enter it only at the hidden prompt.
 "$probe" --check PROFILE_ID
 ```
 
-The probe reads the token from the controlling terminal, queries Anthropic's
+The `--check` command reads the token from the controlling terminal, queries Anthropic's
 profile endpoint and compares **both** UUIDs. It requests usage only after
 a match. It refuses redirects, prints fixed messages and never stores,
 refreshes or distributes the token. It makes no inference request. A successful
@@ -129,29 +185,3 @@ check does not establish the token's lifetime or prove how it was issued.
 
 After testing, [revoke each test token individually](https://support.claude.com/en/articles/10310342-how-do-i-log-out-of-all-active-sessions).
 Discarding a local copy leaves the provider authorization in place.
-
-## Proposed pairing design
-
-Keep verified Lifeboat accounts and their rotating refresh tokens on each
-Mac. An optional, separate setup token could serve explicitly selected
-automation jobs.
-
-1. **Pair devices.** Each Mac generates a device key and keeps its private
-   key in the local Keychain. A Lifeboat account identifies the owner's
-   devices. Adding a Mac requires approval on a trusted device and a
-   matching verification code on both screens.
-2. **Choose what to share.** The owner labels the setup token and approves
-   each destination. Show the label as unverified. Never infer a membership
-   from email or plan, attach cached usage, or auto-switch to it.
-3. **Deliver and launch.** Encrypt separately for each approved recipient.
-   A relay holds only ciphertext and routing metadata. A device rejects
-   older versions, keeps the latest secret in its device-only Keychain and
-   supplies it only to the selected Claude Code process. Stop on competing
-   credentials or rejection. [Replacing a token requires a new session](https://code.claude.com/docs/en/env-vars).
-4. **Remove a device.** Stop future deliveries immediately. A disconnected
-   Mac can still hold a working copy. Show which tokens require provider
-   revocation and distribute replacements only to the remaining devices.
-
-Before building a relay, test an explicitly selected local launch through
-the intended host, including rejection and replacement. Keep interactive
-sign-in available for jobs that need verified membership or full usage.
