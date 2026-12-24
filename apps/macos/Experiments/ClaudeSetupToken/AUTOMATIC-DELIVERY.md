@@ -1,16 +1,22 @@
 # Automatic delivery to trusted Macs
 
-**Proposal only.** The [development preview](TRUSTED-DEVICES.md) still
-requires manual exchange. This design replaces copying codes with an
-encrypted mailbox. It keeps the [pairing and storage rules](TRUSTED-DEVICES.md#trust-and-delivery)
-and limits sharing to named Claude Code setup tokens. Saved interactive
-logins, rotating refresh tokens and usage tracking stay local.
+The [opt-in relay preview](../../../relay/README.md) implements this design
+in configured development builds. The [manual preview](TRUSTED-DEVICES.md)
+remains available separately. Both limit sharing to named Claude Code setup
+tokens. Interactive logins, rotating refresh tokens and usage tracking stay
+local. The relay has no production deployment.
+
+The implementation uses 90-day device registrations, signed requests,
+polling, a numeric pagination cursor and a single encrypted snapshot with a
+Keychain pointer. The per-record storage and notification details below
+remain design goals. The [setup guide](../../../relay/README.md) covers
+current behavior and testing limits.
 
 ## What happens on a trip
 
 1. Before leaving, sign in to the same Lifeboat account with a passkey
-   on both Macs. On the Air choose **Add this Mac**. On the Studio open the
-   pending request. Compare the six groups on both screens and confirm on
+   on both Macs. On the Air choose **Pair** beside the Studio. On the Studio
+   accept the request. Compare the six groups on both screens and confirm on
    each within ten minutes. The apps exchange proofs automatically.
 2. On the Studio offer **Work** to the Air. The Air shows the issuing Mac
    and the unverified label. Accept once for that source and device,

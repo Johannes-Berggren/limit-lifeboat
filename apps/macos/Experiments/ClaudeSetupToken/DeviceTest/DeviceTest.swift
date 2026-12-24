@@ -16,7 +16,17 @@ struct DeviceTest {
             exit(2)
         }
         if args.count == 2, args[1] == "--self-test" {
-            exit(selfTest(group: group) ? 0 : 3)
+            let manual = selfTest(group: group)
+            let automatic = deliveryTest(group: group)
+            exit(manual && automatic ? 0 : 3)
+        }
+        if args.count == 3, args[1] == "--inspect-delivery", let id = UUID(uuidString: args[2]) {
+            do {
+                let state = try deliveryStore(group: group, id: id).read().state
+                guard state.tokens.count == 1, state.tokens.first?.value == SyntheticToken.team.value,
+                      state.queue.count == 1, state.queue.first?.envelope.kind == .hello else { exit(3) }
+                exit(0)
+            } catch { exit(3) }
         }
         #else
         let group: String? = nil
@@ -96,6 +106,59 @@ struct DeviceTest {
               let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String],
               groups == [team + "." + bundle] else { return nil }
         return groups.first
+    }
+
+    static func deliveryStore(group: String, id: UUID) -> DeliveryStore {
+        let keychain = SharingKeychain(namespace: "com.limitlifeboat.test." + id.uuidString,
+                                       group: group, synthetic: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("DeliveryTest-" + id.uuidString)
+        return DeliveryStore(directory: folder, keychain: keychain, validate: {})
+    }
+
+    // Independent of the LL1 record. Exercise the real data protection
+    // Keychain and restart the test process with a pending LL2 outbox.
+    static func deliveryTest(group: String) -> Bool {
+        let id = UUID()
+        let store = deliveryStore(group: group, id: id)
+        var success = false
+        do {
+            let endpoint = try RelayEndpoint(origin: "http://localhost:8787", synthetic: true)
+            let source = try store.edit { state in
+                try state.save(label: "Test", value: SyntheticToken.personal.value, endpoint: endpoint)
+                guard let first = state.tokens.first else { throw SharingError.invalid }
+                return first.id
+            }
+            try store.edit { state in
+                let peer = UUID()
+                state.devices = [peer]
+                let now = Int(Date().timeIntervalSince1970)
+                try state.initiate(peer, now: now)
+                try state.replace(source, value: SyntheticToken.team.value, approved: [], endpoint: endpoint, now: now)
+            }
+            let child = Process()
+            child.executableURL = Bundle.main.executableURL
+            child.arguments = ["--inspect-delivery", id.uuidString]
+            try child.run()
+            child.waitUntilExit()
+            success = child.terminationReason == .exit && child.terminationStatus == 0
+        } catch SharingError.locked {
+            print("Protected delivery Keychain unavailable. Automatic delivery stopped.")
+        } catch {
+            print("Could not update protected automatic delivery storage.")
+        }
+        do {
+            guard let item = store.keychain as? SharingKeychain else { throw SharingError.invalid }
+            try item.removeTestItem()
+            guard try item.read() == nil else { throw SharingError.locked }
+            if FileManager.default.fileExists(atPath: store.directory.path) {
+                try FileManager.default.removeItem(at: store.directory)
+            }
+        } catch {
+            print("Cleanup failed for automatic delivery test ID \(id).")
+            return false
+        }
+        print(success ? "PASS protected delivery snapshot, outbox restart and cleanup." : "Delivery test failed.")
+        return success
     }
 
     // Reopen through a fresh copy of this signed process. The only input to

@@ -43,6 +43,16 @@ of that handling are worth stating explicitly:
   Logged and printed invocations redact the secret in both the stdin and argv
   paths.
 
+## Optional development relay
+
+The [passkey preview](apps/relay/README.md) is disabled in standard builds.
+It operates on separately entered Claude Code setup tokens. Its snapshot
+key and device-local state are independent of the interactive account
+store. A passkey authorizes device enrollment. Trusted peers also compare
+a pairing code, exchange proofs and approve each source. The relay can
+observe routing metadata and withhold messages. Removal cannot take back
+a copied token. Revoke exposed tokens with the provider.
+
 ## App control socket
 
 `limit-lifeboat refresh` and `limit-lifeboat switch` ask the running app to act

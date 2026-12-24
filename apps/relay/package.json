@@ -1,0 +1,12 @@
+{
+  "name": "@limit-lifeboat/relay",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.23.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": { "@simplewebauthn/server": "14.2.1" }
+}
