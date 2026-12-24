@@ -108,18 +108,23 @@ vault. The self-test needs no Claude login or network service.
 ### Test evidence and limits
 
 A two-Mac test used [the test driver](DeviceTest/DeviceTest.swift) compiled
-with the app's sharing sources in isolated, random Keychain namespaces.
+with the app's sharing sources and the file-based login Keychain.
 Both Macs kept trust after restarting the driver. The receiving Mac used the
 selected sample in Claude Code against a sandboxed loopback server before
 and after replacement. It rejected tampering, stale messages and launch
 after removal. The test deleted its Keychain entries on both Macs.
 
-The test exercised the app's storage, protocol and runner directly. It did
-not automate the SwiftUI controls. The provisioned development app was signed
-and verified. The protected store denied a test write on the locked Studio.
-The Air had no matching profile. Successful unlocked private storage on both
-Macs still needs verification with test data. Keep real tokens out of the
-preview until then.
+The signed driver passed the profile, certificate and entitlement checks
+on both Macs. On the unlocked Air, the data protection Keychain self-test
+passed. Two processes on that Mac then used separate test namespaces to
+pair, deliver, replace and remove a sample. They rejected tampering and
+replays, reopened records after restart and verified cleanup.
+
+On the locked Studio, the protected write failed with
+`errSecInteractionNotAllowed` (−25308). The test confirmed that no item
+remained. Repeat the protected test on the unlocked Studio and complete
+a protected transfer between the two Macs using samples before trying
+real tokens. These driver tests do not exercise the SwiftUI controls.
 
 ## Proposed account service
 
