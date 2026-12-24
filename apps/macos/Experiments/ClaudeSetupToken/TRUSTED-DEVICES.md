@@ -63,27 +63,84 @@ Each pair uses fresh keys. The comparison code covers both public keys,
 timestamps, mode and protocol version. Authenticated HPKE binds each
 confirmation and transfer to the pair, direction and purpose.
 
+### Check protected storage with samples
+
+Use [protected_test.py](DeviceTest/protected_test.py) on Apple silicon Macs
+with the command line tools installed. Create a [Mac development profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/)
+covering both devices, the signing identity, and the test bundle
+`com.limitlifeboat.test.protected` with its matching Keychain group.
+A matching wildcard profile also works. Build once on the signing Mac
+from the repository root. Use a new output directory outside the checkout.
+
+```sh
+driver=apps/macos/Experiments/ClaudeSetupToken/DeviceTest/protected_test.py
+out="$(mktemp -d -t lifeboat-test)"
+cp "$driver" "$out/"
+/usr/bin/python3 "$driver" build "/path/to/development.provisionprofile" "$out/LifeboatKeychainTest.app"
+printf '%s\n' "$out"
+```
+
+Copy the complete output directory over a trusted channel to the other Mac.
+Keep it private because the embedded profile lists registered devices. Leave
+the signing key on the build Mac. In that directory on **each** Mac run
+
+```sh
+/usr/bin/python3 protected_test.py check ./LifeboatKeychainTest.app
+/usr/bin/python3 protected_test.py test ./LifeboatKeychainTest.app
+```
+
+`check` verifies local device coverage, signature, certificate and exact
+entitlements without opening the vault. Run `test` in an unlocked login
+session. It repeats the checks, writes and replaces a built-in sample,
+rejects a stale write, reopens the item in a new process and deletes it.
+Only the final PASS confirms the full test. A failed cleanup prints a test
+ID. After unlocking, use that ID in the same directory to retry cleanup.
+
+```sh
+printf 'clean\nquit\n' | ./LifeboatKeychainTest.app/Contents/MacOS/DeviceTest "<test-id>"
+```
+
+Look for `Result clean`. The signed driver also accepts the original
+two-Mac commands with a fresh UUID per Mac. It always uses an isolated
+sample namespace and the test group. It never opens the app's private
+vault. The self-test needs no Claude login or network service.
+
 ### Test evidence and limits
 
 A two-Mac test used [the test driver](DeviceTest/DeviceTest.swift) compiled
-with the app's sharing sources in isolated, random Keychain namespaces.
+with the app's sharing sources and the file-based login Keychain.
 Both Macs kept trust after restarting the driver. The receiving Mac used the
 selected sample in Claude Code against a sandboxed loopback server before
 and after replacement. It rejected tampering, stale messages and launch
 after removal. The test deleted its Keychain entries on both Macs.
 
-The test exercised the app's storage, protocol and runner directly. It did
-not automate the SwiftUI controls. The provisioned development app was signed
-and verified. The protected store denied a test write on the locked Studio.
-The Air had no matching profile. Successful unlocked private storage on both
-Macs still needs verification with test data. Keep real tokens out of the
-preview until then.
+The signed driver passed the profile, certificate and entitlement checks
+on both Macs. On the locked Studio, the protected write failed with
+`errSecInteractionNotAllowed` (-25308) and left no item behind. Both
+unlocked Macs passed the data protection Keychain self-test, including
+stale write rejection and reopening the item in a fresh process.
+
+Two separate runs tested protected transfers from Studio to Air and from
+Air to Studio. In each run, both drivers confirmed the pairing and restarted.
+The receiver stored no token during the offer and acceptance steps. It
+rejected a tampered message, saved and acknowledged the valid sample,
+then accepted a replacement. After restarting, it rejected the earlier
+revision and kept the replacement. After removal and another restart, it
+rejected replay of the replacement and stayed empty. Both Macs verified
+cleanup after each run.
+
+These tests used built-in samples in the test Keychain group. They did
+not exercise the SwiftUI controls, the app's private vault or a live
+Claude credential transfer.
 
 ## Proposed account service
 
 The remaining sections describe the longer-term design. The current preview
 uses the manual flow above. A relay would replace code transfer and add
 background delivery, per-record storage, retries and account recovery.
+
+See [Automatic delivery](AUTOMATIC-DELIVERY.md) for the proposed mailbox
+protocol, crash recovery, handling of offline devices and rollout checks.
 
 ### What the owner does
 

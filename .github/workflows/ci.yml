@@ -37,6 +37,17 @@ jobs:
           grep -Fq '"version" : "2.9.4"' apps/macos/Package.resolved
       - name: Test Swift package
         run: swift test --package-path apps/macos --disable-keychain
+      - name: Verify protected sample driver refuses unprovisioned access
+        shell: bash
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/ProtectedDeviceTest"
+          swiftc -package-name LimitLifeboat -parse-as-library -DPROTECTED_DEVICE_TEST \
+            -target arm64-apple-macos14.0 apps/macos/Sources/LimitLifeboatSharing/*.swift \
+            apps/macos/Experiments/ClaudeSetupToken/DeviceTest/DeviceTest.swift -o "$driver"
+          result=0
+          "$driver" --self-test || result=$?
+          test "$result" = 2
       - name: Package development arm64 app
         env:
           SIGN_IDENTITY: "-"
