@@ -162,6 +162,23 @@ public struct MemoryGuardAlertPlanner: Sendable {
         return now.timeIntervalSince(lastNotified.notifiedAt) >= cooldown
     }
 
+    /// Runs after every scan: whether to warn, and the record to keep.
+    ///
+    /// Memory that drops back to OK keeps the last record. Memory hovering
+    /// near the threshold used to restart the warning every couple of minutes;
+    /// now only the cooldown lets a new episode through, and escalation still
+    /// does at once.
+    public func evaluate(
+        _ assessment: MemoryGuardAssessment,
+        lastNotified: Record?,
+        now: Date
+    ) -> (notify: Bool, record: Record?) {
+        guard shouldNotify(assessment, lastNotified: lastNotified, now: now) else {
+            return (false, lastNotified)
+        }
+        return (true, Record(level: assessment.level, notifiedAt: now))
+    }
+
     public func title(for assessment: MemoryGuardAssessment) -> String {
         assessment.level == .critical ? "Memory is critically low" : "Memory is getting tight"
     }
