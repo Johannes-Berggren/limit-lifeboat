@@ -159,7 +159,7 @@ final class DeliveryTests: XCTestCase {
         XCTAssertFalse(DeliveryState.valid("unrelated", endpoint))
     }
 
-    func testTwoInstallationsWithPasskeyAndHTTPRelay() async throws {
+    func testThreeInstallationsWithPasskeyAndHTTPRelay() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("relay")
         let installed = FileManager.default.fileExists(atPath: root.appendingPathComponent("node_modules/@simplewebauthn/server").path)
@@ -169,6 +169,7 @@ final class DeliveryTests: XCTestCase {
         let server = Process(), input = Pipe(), output = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         server.arguments = ["node", root.appendingPathComponent("test/fixture.mjs").path]
+        server.environment = ["PATH": try XCTUnwrap(ProcessInfo.processInfo.environment["PATH"])]
         server.standardInput = input
         server.standardOutput = output
         try server.run()
@@ -193,8 +194,9 @@ final class DeliveryTests: XCTestCase {
             let device = try store.edit { $0.identity }
             let start = try await transport.send(relay.request("start", identity: device, now: time))
             let flow = try XCTUnwrap(start.flow)
-            try input.fileHandleForWriting.write(contentsOf: Data("\(action) \(flow)\n".utf8))
-            XCTAssertEqual(try read(), "verified")
+            try input.fileHandleForWriting.write(contentsOf: Data("\(action) \(flow.uuidString)\n".utf8))
+            // Stop here on a fixture error instead of polling a dead server.
+            guard try read() == "verified" else { throw RelayFailure.refused }
             let signed = try await transport.send(relay.request("poll", identity: device, flow: flow, now: time))
             try store.edit {
                 $0.identity.active = true
