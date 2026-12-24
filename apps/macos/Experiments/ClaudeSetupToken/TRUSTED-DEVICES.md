@@ -141,6 +141,22 @@ The automatic delivery storage preflight passed on an unlocked MacBook Air
 with a signed test build. The locked Studio refused protected storage.
 This check used a pending sample pairing and no network service.
 
+### Automatic delivery across two Macs
+
+A separate drill used signed test processes on the physical Studio and Air,
+a disposable software passkey and a private in-memory relay. The Studio
+kept only synthetic issuer state in memory while locked. The Air used
+the isolated data protection Keychain group. Both processes verified
+the six comparison groups and exchanged pairing proofs.
+
+After the first delivery, the test disconnected only the Air's relay
+connection. The Studio queued a replacement and recorded it as waiting.
+The Air kept the original sample across a process restart. Reconnecting
+installed the replacement and returned a receipt. A final removal left
+no selectable sample on the Air and no packets in the relay. The test
+removed its Keychain item and local snapshot. This exercise did not test
+system passkey prompts, the Settings UI or live Claude tokens.
+
 ## Account service design
 
 The [relay preview](../../../relay/README.md) adds passkeys, background

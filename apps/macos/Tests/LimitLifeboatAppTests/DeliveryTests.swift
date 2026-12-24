@@ -180,7 +180,7 @@ final class DeliveryTests: XCTestCase {
         }
         func read() throws -> String {
             var line = Data()
-            while line.count < 100 {
+            while line.count < 16_384 {
                 guard let byte = try output.fileHandleForReading.read(upToCount: 1)?.first else { break }
                 if byte == 10 { return String(decoding: line, as: UTF8.self) }
                 line.append(byte)
@@ -189,14 +189,37 @@ final class DeliveryTests: XCTestCase {
         }
         let relay = try RelayEndpoint(origin: read(), synthetic: true)
         let transport = DeliveryTransport()
+        let browser = URLSession(configuration: .ephemeral)
+        defer { browser.invalidateAndCancel() }
+        func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: relay.origin + "/v2/" + path)), timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue(relay.origin, forHTTPHeaderField: "Origin")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await browser.data(for: request)
+            let status = try XCTUnwrap(response as? HTTPURLResponse).statusCode
+            guard status == 200 else {
+                XCTFail("Passkey \(path) returned HTTP \(status)")
+                throw RelayFailure.refused
+            }
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
         let time = Int(Date().timeIntervalSince1970)
         func enroll(_ store: DeliveryStore, _ action: String) async throws {
             let device = try store.edit { $0.identity }
             let start = try await transport.send(relay.request("start", identity: device, now: time))
             let flow = try XCTUnwrap(start.flow)
-            try input.fileHandleForWriting.write(contentsOf: Data("\(action) \(flow.uuidString)\n".utf8))
-            // Stop here on a fixture error instead of polling a dead server.
-            guard try read() == "verified" else { throw RelayFailure.refused }
+            let challenge = try await post("options", ["action": action, "flow": flow.uuidString])
+            XCTAssertEqual(challenge["device"] as? String, device.id.uuidString)
+            XCTAssertEqual(challenge["mode"] as? String, "sample")
+            let options = try XCTUnwrap(challenge["options"] as? [String: Any])
+            var line = try JSONSerialization.data(withJSONObject: options)
+            line.append(10)
+            try input.fileHandleForWriting.write(contentsOf: line)
+            let result = try JSONSerialization.jsonObject(with: Data(read().utf8))
+            let finish = try await post("finish", ["flow": flow.uuidString, "response": result])
+            XCTAssertEqual(finish["verified"] as? Bool, true)
             let signed = try await transport.send(relay.request("poll", identity: device, flow: flow, now: time))
             try store.edit {
                 $0.identity.active = true
