@@ -115,16 +115,23 @@ and after replacement. It rejected tampering, stale messages and launch
 after removal. The test deleted its Keychain entries on both Macs.
 
 The signed driver passed the profile, certificate and entitlement checks
-on both Macs. On the unlocked Air, the data protection Keychain self-test
-passed. Two processes on that Mac then used separate test namespaces to
-pair, deliver, replace and remove a sample. They rejected tampering and
-replays, reopened records after restart and verified cleanup.
+on both Macs. On the locked Studio, the protected write failed with
+`errSecInteractionNotAllowed` (-25308) and left no item behind. Both
+unlocked Macs passed the data protection Keychain self-test, including
+stale write rejection and reopening the item in a fresh process.
 
-On the locked Studio, the protected write failed with
-`errSecInteractionNotAllowed` (−25308). The test confirmed that no item
-remained. Repeat the protected test on the unlocked Studio and complete
-a protected transfer between the two Macs using samples before trying
-real tokens. These driver tests do not exercise the SwiftUI controls.
+Two separate runs tested protected transfers from Studio to Air and from
+Air to Studio. In each run, both drivers confirmed the pairing and restarted.
+The receiver stored no token during the offer and acceptance steps. It
+rejected a tampered message, saved and acknowledged the valid sample,
+then accepted a replacement. After restarting, it rejected the earlier
+revision and kept the replacement. After removal and another restart, it
+rejected replay of the replacement and stayed empty. Both Macs verified
+cleanup after each run.
+
+These tests used built-in samples in the test Keychain group. They did
+not exercise the SwiftUI controls, the app's private vault or a live
+Claude credential transfer.
 
 ## Proposed account service
 
