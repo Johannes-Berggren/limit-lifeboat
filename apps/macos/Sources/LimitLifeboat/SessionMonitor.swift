@@ -258,12 +258,12 @@ final class SessionMonitor: ObservableObject {
         recordSample(rows: rows, now: now)
         refreshParks(rows: rows, now: now)
 
-        if assessment.level == .ok {
-            lastNotified = nil
-        } else if settings.memoryGuardAlertsEnabled,
-                  planner.shouldNotify(assessment, lastNotified: lastNotified, now: now) {
-            lastNotified = .init(level: assessment.level, notifiedAt: now)
-            notify(assessment)
+        if settings.memoryGuardAlertsEnabled {
+            let decision = planner.evaluate(assessment, lastNotified: lastNotified, now: now)
+            lastNotified = decision.record
+            if decision.notify {
+                notify(assessment)
+            }
         }
     }
 

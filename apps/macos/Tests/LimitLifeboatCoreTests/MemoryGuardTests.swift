@@ -213,6 +213,32 @@ final class MemoryGuardPolicyTests: XCTestCase {
         XCTAssertFalse(planner.shouldNotify(assessment(.critical, sessions: 0), lastNotified: nil, now: now))
     }
 
+    func testMemoryHoveringAtTheThresholdWarnsOncePerCooldown() {
+        // Seen on a real Mac: memory dipping to OK between scans re-armed the
+        // warning, so it fired 12 times in 14 minutes.
+        let planner = MemoryGuardAlertPlanner(cooldown: 2_700)
+        let scans: [(minute: Double, level: MemoryGuardLevel)] = [
+            (0, .caution), (1, .ok), (2, .caution), (3, .ok), (5, .caution),
+            (6, .ok), (7, .caution), (40, .ok), (44, .caution), (45, .caution),
+            (46, .critical), (47, .ok), (48, .critical)
+        ]
+        var record: MemoryGuardAlertPlanner.Record?
+        var warnedAt: [Double] = []
+        for scan in scans {
+            let decision = planner.evaluate(
+                assessment(scan.level),
+                lastNotified: record,
+                now: now.addingTimeInterval(scan.minute * 60)
+            )
+            record = decision.record
+            if decision.notify { warnedAt.append(scan.minute) }
+        }
+
+        // The first warning, the cooldown's end, then escalation to critical.
+        XCTAssertEqual(warnedAt, [0, 45, 46])
+        XCTAssertEqual(record?.level, .critical)
+    }
+
     func testNotificationBodyNamesHeaviestIdleSession() {
         let idle = AgentSession(pid: 9, provider: .claude, workingDirectory: "/work/lifeboat", startedAt: now, footprintBytes: 3 * gb, processCount: 4)
         let value = MemoryGuardAssessment(
