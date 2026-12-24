@@ -98,18 +98,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 claudeCLICredentialSource: claudeCredentials,
                 requiresClaudeOAuthLease: true
             )
-            // Opening the sheet is the first vault read. Distribution builds
-            // never construct a vault, even with a modified preferences file.
+            // LL1 remains lazy. Only explicitly configured development
+            // packages resume signed-in LL2 deliveries at startup.
+            var delivery: DeliveryClient?
             let sharingVault: SharingVault?
             if applicationVariant == .development {
                 let group = Bundle.main.object(forInfoDictionaryKey: "LimitLifeboatSharingGroup") as? String
-                sharingVault = SharingVault(namespace: applicationVariant.bundleIdentifier, group: group,
-                                            synthetic: group == nil) {
+                let check: @Sendable () throws -> Void = {
                     try validateCredentialAccess()
                     if let group {
                         guard case .appleDevelopment(let team) = codeSignatureStatus,
                               group == team + "." + applicationVariant.bundleIdentifier else { throw SharingError.locked }
                     }
+                }
+                sharingVault = SharingVault(namespace: applicationVariant.bundleIdentifier, group: group,
+                                            synthetic: group == nil, validateAccess: check)
+                if let origin = Bundle.main.object(forInfoDictionaryKey: "LimitLifeboatRelayOrigin") as? String {
+                    let live = Bundle.main.object(forInfoDictionaryKey: "LimitLifeboatRelayPrivate") as? Bool == true
+                    delivery = try DeliveryClient(origin: origin, privatePreview: live, group: group,
+                        namespace: applicationVariant.bundleIdentifier, folder: repository.applicationSupportDirectory,
+                        validate: check)
                 }
             } else {
                 sharingVault = nil
@@ -119,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cliSwitcher: switcher,
                 claudeRotationRecoveryStore: claudeRotationRecoveryStore,
                 sharingVault: sharingVault,
+                delivery: delivery,
                 codeSignatureStatus: codeSignatureStatus
             )
             self.state = state

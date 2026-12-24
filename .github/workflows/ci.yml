@@ -35,7 +35,18 @@ jobs:
           grep -Fq 'exact: "2.9.4"' apps/macos/Package.swift
           grep -Fq '"identity" : "sparkle"' apps/macos/Package.resolved
           grep -Fq '"version" : "2.9.4"' apps/macos/Package.resolved
+      - name: Set up Node.js for the local relay
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify passkeys and encrypted mailbox
+        run: |
+          npm ci --prefix apps/relay --ignore-scripts
+          npm test --prefix apps/relay
       - name: Test Swift package
+        env:
+          REQUIRE_RELAY_TEST: "1"
         run: swift test --package-path apps/macos --disable-keychain
       - name: Verify protected sample driver refuses unprovisioned access
         shell: bash
@@ -58,6 +69,7 @@ jobs:
           app="apps/macos/dist/Limit Lifeboat.app"
           info="$app/Contents/Info.plist"
 
+          if plutil -extract LimitLifeboatRelayOrigin raw -o - "$info" 2>/dev/null; then exit 1; fi
           test "$(plutil -extract CFBundleDisplayName raw -o - "$info")" = "Limit Lifeboat Dev"
           test "$(plutil -extract CFBundleIdentifier raw -o - "$info")" = "com.limitlifeboat.app.dev"
           test "$(plutil -extract LimitLifeboatAppVariant raw -o - "$info")" = "development"

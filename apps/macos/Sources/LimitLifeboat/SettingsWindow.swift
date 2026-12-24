@@ -19,6 +19,7 @@ final class SettingsWindowController {
                     budgetMode: state.budgetMode,
                     notifications: state.notificationPermission,
                     sharingVault: state.sharingVault,
+                    delivery: state.delivery,
                     exportUsageHistory: { [weak state] in state?.exportAllUsageHistoryCSV() },
                     applicationSupportDirectory: state.applicationSupportDirectory
                 )
@@ -99,6 +100,7 @@ struct SettingsView: View {
     @ObservedObject var budgetMode: BudgetModeModel
     @ObservedObject var notifications: NotificationPermissionModel
     var sharingVault: SharingVault? = nil
+    var delivery: DeliveryClient? = nil
     /// Optional so previews and tests can construct the view without an
     /// AppState behind it.
     var exportUsageHistory: (() -> Void)? = nil
@@ -112,6 +114,7 @@ struct SettingsView: View {
     @State private var launchAtLoginMessage: String?
     @State private var diagnosticsMessage: String?
     @State private var showingTrustedMacs = false
+    @State private var showingDelivery = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -135,6 +138,11 @@ struct SettingsView: View {
                 Form {
                     if sharingVault != nil {
                         Section("Trusted Macs") {
+                            if delivery != nil {
+                                Button { showingDelivery = true } label: {
+                                    Label("Lifeboat account & automatic delivery…", systemImage: "person.badge.key")
+                                }
+                            }
                             Button {
                                 showingTrustedMacs = true
                             } label: {
@@ -599,6 +607,9 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 460, idealWidth: 520, minHeight: 360)
+        .sheet(isPresented: $showingDelivery) {
+            if let delivery { DeliveryView(client: delivery) }
+        }
         .sheet(isPresented: $showingTrustedMacs) {
             if let sharingVault { TrustedMacsView(vault: sharingVault) }
         }

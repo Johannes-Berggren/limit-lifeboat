@@ -3,9 +3,10 @@
 ## Try the development app
 
 Open **Settings → Trusted Macs → Manage trusted Macs** in Limit Lifeboat
-Dev on each Mac. This preview uses manually exchanged codes. No Lifeboat
-server, automatic sync, passkey account or bb integration is required or
-implemented. The installed distribution app and its saved logins stay separate.
+Dev on each Mac. This flow uses manually exchanged codes. For passkey
+sign-in and encrypted automatic delivery, see the separate
+[opt-in relay preview](../../../relay/README.md). Neither flow changes the
+distribution app or its saved logins.
 
 1. On both Macs choose **Pair another Mac**, label the other device and exchange
    invitation codes. Use a trusted channel. Compare all six groups on the two
@@ -93,8 +94,11 @@ the signing key on the build Mac. In that directory on **each** Mac run
 entitlements without opening the vault. Run `test` in an unlocked login
 session. It repeats the checks, writes and replaces a built-in sample,
 rejects a stale write, reopens the item in a new process and deletes it.
-Only the final PASS confirms the full test. A failed cleanup prints a test
-ID. After unlocking, use that ID in the same directory to retry cleanup.
+It also reopens an encrypted delivery snapshot with a pending pairing
+message in a new process and removes the test files and Keychain entry.
+Check both PASS lines and the exit status. A failed cleanup prints a test
+ID. After unlocking, use that ID in the same directory to remove the test
+Keychain item.
 
 ```sh
 printf 'clean\nquit\n' | ./LifeboatKeychainTest.app/Contents/MacOS/DeviceTest "<test-id>"
@@ -133,14 +137,17 @@ These tests used built-in samples in the test Keychain group. They did
 not exercise the SwiftUI controls, the app's private vault or a live
 Claude credential transfer.
 
-## Proposed account service
+The automatic delivery storage preflight passed on an unlocked MacBook Air
+with a signed test build. The locked Studio refused protected storage.
+This check used a pending sample pairing and no network service.
 
-The remaining sections describe the longer-term design. The current preview
-uses the manual flow above. A relay would replace code transfer and add
-background delivery, per-record storage, retries and account recovery.
+## Account service design
 
-See [Automatic delivery](AUTOMATIC-DELIVERY.md) for the proposed mailbox
-protocol, crash recovery, handling of offline devices and rollout checks.
+The [relay preview](../../../relay/README.md) adds passkeys, background
+delivery, encrypted local snapshots and retries. The remaining sections
+describe the longer-term design, including per-record storage and recovery.
+See [Automatic delivery](AUTOMATIC-DELIVERY.md) for the mailbox protocol,
+crash recovery, handling of offline devices and rollout checks.
 
 ### What the owner does
 

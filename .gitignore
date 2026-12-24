@@ -8,3 +8,5 @@ node_modules/
 *.xcworkspace/
 *.xcodeproj/
 DerivedData/
+
+apps/relay/.relay-data/

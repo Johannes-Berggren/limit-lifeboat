@@ -61,6 +61,19 @@ case "$APP_VARIANT" in
     ;;
 esac
 
+if [[ -n "${LIFEBOAT_RELAY_ORIGIN:-}" || "${LIFEBOAT_RELAY_PRIVATE:-0}" != 0 ]]; then
+  if [[ "$APP_VARIANT" != development || "${SKIP_ADHOC_SIGN:-0}" == 1 || \
+        ! "${LIFEBOAT_RELAY_ORIGIN:-}" =~ ^(https://[a-z0-9.-]+|http://localhost)(:[0-9]+)?$ ]]; then
+    echo "Use a signed development build with a bare HTTPS relay origin or HTTP localhost." >&2
+    exit 1
+  fi
+  if [[ "${LIFEBOAT_RELAY_PRIVATE:-0}" != 0 && ( "${LIFEBOAT_RELAY_PRIVATE}" != 1 || \
+        -z "${LIFEBOAT_SHARING_PROFILE:-}" || "$LIFEBOAT_RELAY_ORIGIN" != https://* ) ]]; then
+    echo "Private delivery requires HTTPS, a development profile and LIFEBOAT_RELAY_PRIVATE=1." >&2
+    exit 1
+  fi
+fi
+
 VERSION="${VERSION:-$(tr -d '[:space:]' < "$APP_ROOT/VERSION")}"
 # Keep build numbers monotonic across native and website commits in the
 # monorepo, rather than counting commits from a package-local history.
@@ -195,6 +208,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+if [[ -n "${LIFEBOAT_RELAY_ORIGIN:-}" ]]; then
+  plutil -insert LimitLifeboatRelayOrigin -string "$LIFEBOAT_RELAY_ORIGIN" "$CONTENTS_DIR/Info.plist"
+  if [[ "${LIFEBOAT_RELAY_PRIVATE:-0}" == 1 ]]; then
+    plutil -insert LimitLifeboatRelayPrivate -bool YES "$CONTENTS_DIR/Info.plist"
+  fi
+fi
 
 # Opt into the protected preview only with a Mac development profile.
 # Ordinary development packages use a separate synthetic-only namespace.

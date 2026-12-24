@@ -80,6 +80,7 @@ final class AppState: ObservableObject {
     private let cliSwitcher: CLISwitcher
     private let claudeRotationRecoveryStore: ClaudeRotationRecoveryStoring
     let sharingVault: SharingVault?
+    let delivery: DeliveryClient?
     private let codeSignatureStatus: ApplicationCodeSignatureStatus
     private let parser = UsageTextParser()
     private let identityExtractor = AccountIdentityExtractor()
@@ -239,6 +240,7 @@ final class AppState: ObservableObject {
         claudeRefreshCoordinator: ClaudeOAuthRefreshCoordinator = ClaudeOAuthRefreshCoordinator(),
         settings: SettingsStore? = nil,
         sharingVault: SharingVault? = nil,
+        delivery: DeliveryClient? = nil,
         codeSignatureStatus: ApplicationCodeSignatureStatus = .unsupported
     ) throws {
         self.repository = repository
@@ -246,6 +248,7 @@ final class AppState: ObservableObject {
         self.claudeRotationRecoveryStore = claudeRotationRecoveryStore
         self.claudeRefreshCoordinator = claudeRefreshCoordinator
         self.sharingVault = sharingVault
+        self.delivery = delivery
         self.codeSignatureStatus = codeSignatureStatus
         self.claudeUsageService = ClaudeAccountUsageService(
             credentials: cliSwitcher,
