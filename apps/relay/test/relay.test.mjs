@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { Relay } from '../store.mjs';
 import { server } from '../server.mjs';
 import { authenticator } from './passkey.mjs';
@@ -30,6 +32,93 @@ function client(relay) {
   };
 }
 
+// Run the actual page against the relay. Only the DOM, browser prompts and
+// HTTP boundary are stand-ins. The server verifies real WebAuthn responses.
+async function page(relay, device, action, prompt, delay = 0) {
+  const { flow } = device.call('start');
+  const elements = { h1: {}, '#status': {}, section: { hidden: true }, output: {}, button: {} };
+  const source = readFileSync(new URL('../account.js', import.meta.url), 'utf8');
+  let now = 0;
+  await runInNewContext('(async () => {\n' + source + '\n})()', {
+    performance: { now: () => now }, setTimeout() {}, clearTimeout() {},
+    location: { hash: '#' + action + '/' + flow }, history: { replaceState() {} },
+    document: { querySelector: selector => elements[selector] },
+    PublicKeyCredential: {
+      parseCreationOptionsFromJSON: options => options,
+      parseRequestOptionsFromJSON: options => options,
+    },
+    navigator: { credentials: { [action === 'create' ? 'create' : 'get']: prompt } },
+    btoa,
+    fetch: async (path, { body }) => {
+      const data = JSON.parse(body);
+      try {
+        const result = path === '/v2/options' ? await relay.options(data) : await relay.finish(data);
+        return { ok: true, json: async () => result };
+      } catch (error) {
+        return { ok: false, status: error.status ?? 400 };
+      }
+    },
+  });
+  now += delay;
+  await elements.button.onclick();
+  return { elements, flow };
+}
+
+function extensionCredential(credential) {
+  const buffer = value => Uint8Array.from(Buffer.from(value, 'base64url')).buffer;
+  return {
+    id: credential.id, type: credential.type, rawId: buffer(credential.rawId),
+    response: Object.fromEntries(Object.entries(credential.response).map(([k, v]) => [k, buffer(v)])),
+  };
+}
+
+test('browser extension passkeys work without a usable credential.toJSON on either Mac', async () => {
+  const relay = new Relay(':memory:', origin);
+  const key = authenticator();
+  const accounts = [];
+  for (const action of ['create', 'login']) {
+    const mac = client(relay);
+    const { elements, flow } = await page(relay, mac, action, ({ publicKey }) => {
+      const result = extensionCredential(key(publicKey, origin));
+      if (action === 'create') result.toJSON = () => { throw new TypeError('Illegal invocation'); };
+      return result;
+    });
+    assert.equal(elements.h1.textContent, 'Passkey verified');
+    assert.equal(elements.section.hidden, true);
+    accounts.push(mac.call('poll', { flow }).account);
+  }
+  assert.ok(accounts[0]);
+  assert.equal(accounts[1], accounts[0]);
+});
+
+test('an extension response still needs user verification before enrollment', async () => {
+  const relay = new Relay(':memory:', origin), mac = client(relay), key = authenticator();
+  const { elements, flow } = await page(relay, mac, 'create',
+    ({ publicKey }) => extensionCredential(key(publicKey, origin, false)));
+  assert.match(elements['#status'].textContent, /confirm verification/);
+  assert.equal(elements.section.hidden, true);
+  assert.equal(mac.call('poll', { flow }).pending, true);
+});
+
+test('a canceled prompt can retry, but stale requests and incomplete responses stop', async () => {
+  const relay = new Relay(':memory:', origin, () => 12345);
+  const mac = client(relay);
+  let timeout;
+  const cancel = ({ publicKey }) => { timeout = publicKey.timeout; throw new Error('private detail'); };
+  const canceled = await page(relay, mac, 'create', cancel, 90000);
+  assert.equal(timeout, 210000);
+  assert.equal(canceled.elements.button.disabled, false);
+  assert.match(canceled.elements['#status'].textContent, /Unlock your password manager/);
+  assert.doesNotMatch(canceled.elements['#status'].textContent, /private detail/);
+  const stale = await page(relay, mac, 'login', cancel, 301000);
+  assert.equal(timeout, 210000);
+  assert.equal(stale.elements.section.hidden, true);
+  assert.match(stale.elements['#status'].textContent, /expired/);
+  const incomplete = await page(relay, mac, 'create', () => ({ response: {} }));
+  assert.match(incomplete.elements['#status'].textContent, /incomplete/);
+  assert.equal(mac.call('poll', { flow: incomplete.flow }).pending, true);
+});
+
 test('verified discoverable passkey, single-use challenge, expiry and device binding', async () => {
   let now = 100000;
   const relay = new Relay(':memory:', origin, () => now);
@@ -37,6 +126,8 @@ test('verified discoverable passkey, single-use challenge, expiry and device bin
   const { flow } = a.call('start');
   assert.throws(() => b.call('poll', { flow }));
   const { options } = await relay.options({ flow, action: 'create' });
+  assert.equal(options.user.displayName, options.user.name);
+  assert.equal(options.timeout, 300000);
   assert.equal(options.authenticatorSelection.residentKey, 'required');
   await assert.rejects(relay.finish({ flow, response: key(options, 'https://other.test') }));
   await assert.rejects(relay.finish({ flow, response: key(options, origin, false) }));

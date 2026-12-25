@@ -4,20 +4,49 @@ const title = document.querySelector('h1');
 const status = document.querySelector('#status');
 const panel = document.querySelector('section');
 const button = document.querySelector('button');
+const expired = 'This request has expired or was replaced. Start again in Limit Lifeboat.';
+
+function closePanel(message) {
+  panel.hidden = true;
+  status.textContent = message;
+}
+
+function base64url(buffer) {
+  if (!buffer?.byteLength) throw new TypeError();
+  const bytes = ArrayBuffer.isView(buffer)
+    ? new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+    : new Uint8Array(buffer);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+// An extension can return a credential with no toJSON, or one that throws
+// when called on its wrapper. Send only the fields the relay verifies.
+function credentialJSON({ id, rawId, type, response }, create) {
+  const fields = create ? ['clientDataJSON', 'attestationObject']
+    : ['clientDataJSON', 'authenticatorData', 'signature', 'userHandle'];
+  return {
+    id, rawId: base64url(rawId), type,
+    response: Object.fromEntries(fields.map(name => [name, base64url(response[name])])),
+  };
+}
 
 async function post(path, body) {
   const response = await fetch('/v2/' + path, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body), credentials: 'omit', redirect: 'error',
   });
-  if (!response.ok) throw new Error();
+  if (!response.ok) throw new Error('Request failed', { cause: response.status });
   return response.json();
 }
 
 try {
   if (!flow || !['login', 'create'].includes(action)) throw new Error();
   const create = action === 'create';
+  const started = performance.now();
   const { options, device, mode } = await post('options', { flow, action });
+  const remaining = () => Math.floor(options.timeout - (performance.now() - started));
   const publicKey = create ? PublicKeyCredential.parseCreationOptionsFromJSON(options) :
     PublicKeyCredential.parseRequestOptionsFromJSON(options);
   title.textContent = create ? 'Create a Lifeboat account' : 'Sign in to Lifeboat';
@@ -25,21 +54,41 @@ try {
   panel.hidden = false;
   document.querySelector('output').textContent = device.slice(0, 8) + ' · ' + flow.slice(0, 8);
   button.textContent = create ? 'Matches · Create passkey' : 'Matches · Sign in';
+  const timer = setTimeout(() => closePanel(expired), remaining());
   button.onclick = async () => {
+    const timeout = remaining();
+    if (timeout <= 0) return closePanel(expired);
     button.disabled = true;
+    let result;
     try {
-      const result = create ? await navigator.credentials.create({ publicKey }) :
-        await navigator.credentials.get({ publicKey });
-      const { verified } = await post('finish', { flow, response: result.toJSON() });
+      const request = { publicKey: { ...publicKey, timeout } };
+      result = create ? await navigator.credentials.create(request) : await navigator.credentials.get(request);
+      if (!result) throw new Error();
+    } catch {
+      if (remaining() <= 0) return closePanel(expired);
+      status.textContent = 'The browser didn’t return a passkey. Unlock your password manager and try again.';
+      button.disabled = false;
+      return;
+    }
+    clearTimeout(timer);
+    if (remaining() <= 0) return closePanel(expired);
+    let response;
+    try {
+      response = credentialJSON(result, create);
+    } catch {
+      return closePanel('The passkey response was incomplete. Check your browser and password manager, then start again in Limit Lifeboat.');
+    }
+    try {
+      const { verified } = await post('finish', { flow, response });
       if (!verified) throw new Error();
       title.textContent = 'Passkey verified';
-      status.textContent = 'Return to Limit Lifeboat on this Mac. You can close this tab.';
-      panel.hidden = true;
-    } catch {
-      status.textContent = 'Couldn’t verify this passkey. Try again or start a new request in Limit Lifeboat.';
-      button.disabled = false;
+      closePanel('Return to Limit Lifeboat on this Mac. You can close this tab.');
+    } catch (error) {
+      closePanel(error.cause === 410 ? expired :
+        'Couldn’t confirm verification with the relay. Check Limit Lifeboat before starting again.');
     }
   };
-} catch {
-  status.textContent = 'Start sign-in from Limit Lifeboat on this Mac using a browser that supports passkeys.';
+} catch (error) {
+  closePanel(error.cause === 410 ? expired :
+    'Start sign-in from Limit Lifeboat on this Mac using a browser that supports passkeys.');
 }

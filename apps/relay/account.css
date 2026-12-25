@@ -6,6 +6,8 @@ h1 { line-height: 1.15; letter-spacing: -.035em; }
 output { display: block; font: bold clamp(1rem, 5vw, 1.45rem) ui-monospace, monospace; letter-spacing: .04em; }
 button { background: #096a63; color: white; border: 0; padding: .75rem 1.4rem; border-radius: .75rem; font: inherit; font-weight: 600; cursor: pointer; }
 button:disabled { opacity: .55; }
+details { margin-top: 1.25rem; font-size: .9rem; }
+summary { cursor: pointer; }
 @media (prefers-color-scheme: dark) {
   :root { background: #10212c; color: #ecf5f7; }
   header { color: #7fdbcc; }
