@@ -87,12 +87,15 @@ export class Relay {
     const account = uuid();
     const create = action === 'create';
     if (create) requireThat(!this.db.prepare('SELECT id FROM devices WHERE id=?').get(pending.device));
+    const label = 'Lifeboat ' + account.slice(0, 8);
+    const timeout = (pending.expires - this.clock()) * 1000;
+    requireThat(timeout > 0, 410);
     const options = create ? await generateRegistrationOptions({
-      rpName: 'Limit Lifeboat', rpID: this.rpID,
-      userID: Buffer.from(account), userName: 'Lifeboat ' + account.slice(0, 8),
+      rpName: 'Limit Lifeboat', rpID: this.rpID, timeout,
+      userID: Buffer.from(account), userName: label, userDisplayName: label,
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
       attestationType: 'none',
-    }) : await generateAuthenticationOptions({ rpID: this.rpID, userVerification: 'required' });
+    }) : await generateAuthenticationOptions({ rpID: this.rpID, userVerification: 'required', timeout });
     const challenge = JSON.stringify({ expected: options.challenge, account });
     requireThat(this.db.prepare('UPDATE flows SET action=?, challenge=? WHERE flow=? AND account IS NULL')
       .run(action, challenge, flow).changes === 1, 410);

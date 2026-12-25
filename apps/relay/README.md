@@ -32,8 +32,14 @@ open "apps/macos/dist/Limit Lifeboat.app"
 Localhost on different Macs refers to different computers. For two Macs
 use one private HTTPS origin reachable by both, or forward the same
 loopback port over a trusted tunnel for samples. Use that exact origin in
-both packages. Choose a browser with passkey support and native WebAuthn
-JSON conversion. The sign-in page uses the system default browser.
+both packages. The sign-in page uses the system default browser, which
+must support parsing WebAuthn request options from JSON.
+
+For [1Password](https://support.1password.com/save-use-passkeys/), unlock
+its browser extension before clicking the matching-code button. Enable
+both passkey offers under **Settings → Autofill & save**. Save a new
+Lifeboat item in a vault available on both Macs. Local samples use
+`localhost`, so choose the Lifeboat item on the second Mac.
 
 1. Open **Settings → Trusted Macs → Lifeboat account & automatic delivery**.
    Create an account on the first Mac. Compare the sign-in code in the
