@@ -427,7 +427,10 @@ final class ControlSocketTests: XCTestCase {
         XCTAssertEqual(try ControlIntent.validate(ControlRequest(command: "refresh")).get(), .refresh(accountID: nil))
         XCTAssertEqual(try ControlIntent.validate(ControlRequest(command: "refresh", accountId: id.uuidString)).get(), .refresh(accountID: id))
         XCTAssertEqual(try ControlIntent.validate(ControlRequest(command: "switch", accountId: id.uuidString)).get(), .switchTo(accountID: id))
-        XCTAssertEqual(Set(ControlCommand.allCases.map(\.rawValue)), ["refresh", "switch"], "capture, rename and remove stay app-only")
+        XCTAssertEqual(try ControlIntent.validate(ControlRequest(command: "switch-pi", accountId: id.uuidString)).get(), .switchPi(accountID: id))
+        XCTAssertThrowsError(try ControlIntent.validate(ControlRequest(command: "switch-pi")).get())
+        XCTAssertThrowsError(try ControlIntent.validate(ControlRequest(command: "switch-pi", accountId: "other")).get())
+        XCTAssertEqual(Set(ControlCommand.allCases.map(\.rawValue)), ["refresh", "switch", "switch-pi"], "capture, rename and remove stay app-only")
     }
 }
 

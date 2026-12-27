@@ -43,6 +43,25 @@ of that handling are worth stating explicitly:
   Logged and printed invocations redact the secret in both the stdin and argv
   paths.
 
+### Optional Pi logins
+
+Only **Save current Pi login** starts linking Pi accounts. The app stores
+the `openai-codex` entry from Pi's default OAuth file under a separate
+Keychain service on this Mac. It never seeds Pi with a Codex CLI token.
+The workspace ID and email from the local login are matching hints. Pi
+remains responsible for authentication and renewal. While links exist, the
+app observes file changes and updates saved copies for matching linked
+accounts only. BB and the CLI receive local profile IDs and a follow flag.
+
+Both logins must already be linked for a switch. The app takes Pi's
+`auth.json.lock` directory lock and checks the owner and permissions of
+the file and its two parent directories. It refuses symlinks, multiple hard
+links, ambiguous identities and missing logins. The outgoing login must be
+saved before the switch. The app stages the merged document in a private
+`0600` file next to the original, rechecks the input and renames it into
+place. The temporary file contains all Pi providers during that write. As
+with Pi itself, processes running as the same user can access this file.
+
 ## Optional development relay
 
 The [passkey preview](apps/relay/README.md) is disabled in standard builds.
@@ -55,7 +74,7 @@ a copied token. Revoke exposed tokens with the provider.
 
 ## App control socket
 
-`limit-lifeboat refresh` and `limit-lifeboat switch` ask the running app to act
+The CLI commands `refresh`, `switch` and `switch-pi` ask the running app to act
 over a Unix domain socket, `control.sock`, in the app's Application Support
 folder. That socket is the only way another process can make the app do
 anything, so it is deliberately narrow:
@@ -69,13 +88,13 @@ anything, so it is deliberately narrow:
   Any process running as the same user can use the socket. That user can
   already run `claude` or `codex` and drive the app through its UI, so this
   adds no capability beyond what that user has.
-- **Intents only.** The protocol has two commands: `refresh [accountId]` and
-  `switch <accountId>`. No credential, token, file path or label is accepted
+- **Intents only.** The protocol accepts `refresh [accountId]`,
+  `switch <accountId>` and `switch-pi <accountId>`. No credential, token, file path or label is accepted
   from the client, and no credential is ever returned. Capture, rename and
   remove are not offered.
-- **No new credential path.** Both commands run through the app's existing
-  workflows: the scheduled refresh, the Retry workflow, and the switch
-  workflow with its provider gate, target preflight and rollback. A socket
+- **App-owned workflows.** Refresh and CLI switches run through the usual
+  scheduled refresh, Retry and switch workflows. Pi switches use the same
+  linked-account checks and file lock as **Use in Pi** in Settings. A socket
   request has exactly the authority of a menu or notification click and goes
   through the same checks. Like a notification click, it runs
   non-interactively: it never opens a confirmation dialog, and a switch or

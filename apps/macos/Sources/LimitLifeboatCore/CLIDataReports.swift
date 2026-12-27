@@ -297,7 +297,11 @@ public struct CLIControlOutput: Codable, Equatable, Sendable {
 
     public static func text(for result: ControlResult) -> String {
         var lines: [String] = []
-        if result.command == ControlCommand.switch.rawValue, let target = result.accounts.first {
+        if result.command == ControlCommand.switchPi.rawValue, let target = result.accounts.first {
+            lines.append(result.alreadyActive == true
+                ? "\(target.label) is already the Pi default."
+                : "Switched Pi to \(target.label).")
+        } else if result.command == ControlCommand.switch.rawValue, let target = result.accounts.first {
             lines.append(result.alreadyActive == true
                 ? "\(target.label) is already the active \(target.provider) account."
                 : "Switched \(target.provider) to \(target.label).")

@@ -18,6 +18,7 @@ final class SettingsWindowController {
                     sessionMonitor: state.sessionMonitor,
                     budgetMode: state.budgetMode,
                     notifications: state.notificationPermission,
+                    piAccounts: state.piAccounts,
                     sharingVault: state.sharingVault,
                     delivery: state.delivery,
                     exportUsageHistory: { [weak state] in state?.exportAllUsageHistoryCSV() },
@@ -99,6 +100,7 @@ struct SettingsView: View {
     @ObservedObject var sessionMonitor: SessionMonitor
     @ObservedObject var budgetMode: BudgetModeModel
     @ObservedObject var notifications: NotificationPermissionModel
+    var piAccounts: PiAccounts? = nil
     var sharingVault: SharingVault? = nil
     var delivery: DeliveryClient? = nil
     /// Optional so previews and tests can construct the view without an
@@ -224,6 +226,8 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
+
+                    if let piAccounts { PiAccountsSection(accounts: piAccounts) }
 
                     Section("Claude in Chrome") {
                         LabeledContent("Browser login") {

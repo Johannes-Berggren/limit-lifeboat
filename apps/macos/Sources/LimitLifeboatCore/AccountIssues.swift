@@ -113,6 +113,20 @@ public struct AccountIssue: Codable, Equatable, Sendable {
     }
 }
 
+/// Local account references only. Pi shares an account's quota, but has
+/// its own OAuth grant and can have a different default from the Codex CLI.
+public struct PiStatus: Codable, Equatable, Sendable {
+    public var accountIds: [UUID]
+    public var activeAccountId: UUID?
+    public var followsCodex: Bool
+
+    public init(accountIds: [UUID], activeAccountId: UUID?, followsCodex: Bool) {
+        self.accountIds = accountIds
+        self.activeAccountId = activeAccountId
+        self.followsCodex = followsCodex
+    }
+}
+
 /// What the app last knew about each account's problems, persisted beside
 /// `profiles.json` so the read-only CLI can report it.
 public struct AccountIssueSnapshot: Codable, Equatable, Sendable {
@@ -121,6 +135,7 @@ public struct AccountIssueSnapshot: Codable, Equatable, Sendable {
     public var updatedAt: Date
     /// Keyed by account id (UUID string). Accounts with no issue are absent.
     public var accounts: [String: [AccountIssue]]
+    public var pi: PiStatus?
 
     public init(updatedAt: Date, accounts: [String: [AccountIssue]]) {
         self.updatedAt = updatedAt

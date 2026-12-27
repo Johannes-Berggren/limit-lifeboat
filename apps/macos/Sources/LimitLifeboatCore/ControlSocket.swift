@@ -12,11 +12,9 @@ import Foundation
 //   and dropped unless its effective uid is the app's own. The client checks
 //   the server the same way, plus the socket's owner and mode, before it
 //   sends anything.
-// - The socket only carries intents: `refresh [accountId]` and
-//   `switch <accountId>`. No credential, token or file path ever crosses it.
-//   The app runs both through its existing refresh and switch workflows,
-//   with their gating, preflight and rollback; there is no new credential
-//   write path. Capture, rename and remove are not offered.
+// - The socket only carries refresh, switch and switch-pi intents. No
+//   credential, token or path crosses it. Pi login capture and removal
+//   require the app UI. Both sides of a Pi switch must already be linked.
 // - Bounded: one request per connection, at most 16 KiB, read within 5 s, and
 //   a few connections at a time.
 //
@@ -37,6 +35,7 @@ public enum ControlProtocol {
 public enum ControlCommand: String, Codable, CaseIterable, Sendable {
     case refresh
     case `switch`
+    case switchPi = "switch-pi"
 }
 
 public struct ControlRequest: Codable, Equatable, Sendable {
@@ -44,10 +43,10 @@ public struct ControlRequest: Codable, Equatable, Sendable {
     public var v: Int
     /// Optional, echoed back in the response.
     public var id: String?
-    /// `refresh` or `switch`. A string so an unknown command gets a typed
+    /// `refresh`, `switch` or `switch-pi`. An unknown command gets a typed
     /// `unknown_command` error rather than a decode failure.
     public var command: String
-    /// `refresh`: optional, refresh only this account. `switch`: required.
+    /// `refresh`: optional, refresh only this account. Both switches require it.
     public var accountId: String?
 
     public init(v: Int = ControlProtocol.version, id: String? = nil, command: String, accountId: String? = nil) {
@@ -108,11 +107,11 @@ public struct ControlAccountOutcome: Codable, Equatable, Sendable {
 public struct ControlResult: Codable, Equatable, Sendable {
     public var command: String
     /// `refresh`: every account refreshed (one with an id, all otherwise).
-    /// `switch`: the account now active.
+    /// Both switches return the target. `isActive` always refers to the native CLI.
     public var accounts: [ControlAccountOutcome]
-    /// `switch` only: the previously active account of that provider.
+    /// Previous account in the selected client.
     public var previousAccountId: String?
-    /// `switch` only: the target was already active; nothing changed.
+    /// The target was already active in the selected client.
     public var alreadyActive: Bool?
     /// `refresh` only: a full refresh was already running, so this request
     /// joined its result rather than starting another.
@@ -150,13 +149,14 @@ public struct ControlResponse: Codable, Equatable, Sendable {
 public enum ControlIntent: Equatable, Sendable {
     case refresh(accountID: UUID?)
     case switchTo(accountID: UUID)
+    case switchPi(accountID: UUID)
 
     public static func validate(_ request: ControlRequest) -> Result<ControlIntent, ControlError> {
         guard request.v == ControlProtocol.version else {
             return .failure(ControlError(code: "unsupported_version", message: "This app speaks control protocol \(ControlProtocol.version)."))
         }
         guard let command = ControlCommand(rawValue: request.command) else {
-            return .failure(ControlError(code: "unknown_command", message: "Unknown command. Use refresh or switch."))
+            return .failure(ControlError(code: "unknown_command", message: "Unknown command. Use refresh, switch or switch-pi."))
         }
         let accountID: UUID?
         if let raw = request.accountId {
@@ -170,11 +170,11 @@ public enum ControlIntent: Equatable, Sendable {
         switch command {
         case .refresh:
             return .success(.refresh(accountID: accountID))
-        case .switch:
+        case .switch, .switchPi:
             guard let accountID else {
-                return .failure(ControlError(code: "bad_request", message: "switch needs an account id."))
+                return .failure(ControlError(code: "bad_request", message: "\(request.command) needs an account id."))
             }
-            return .success(.switchTo(accountID: accountID))
+            return .success(command == .switchPi ? .switchPi(accountID: accountID) : .switchTo(accountID: accountID))
         }
     }
 }

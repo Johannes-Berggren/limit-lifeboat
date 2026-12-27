@@ -125,6 +125,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let state = try AppState(
                 repository: repository,
                 cliSwitcher: switcher,
+                piAccounts: PiAccounts(store: PiLoginStore(
+                    home: FileManager.default.homeDirectoryForCurrentUser,
+                    vault: KeychainCredentialStore(
+                        service: applicationVariant.credentialService + ".pi",
+                        validateAccess: validateCredentialAccess
+                    ),
+                    validate: validateCredentialAccess
+                )),
                 claudeRotationRecoveryStore: claudeRotationRecoveryStore,
                 sharingVault: sharingVault,
                 delivery: delivery,

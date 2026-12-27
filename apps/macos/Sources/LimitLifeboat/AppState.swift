@@ -77,6 +77,7 @@ final class AppState: ObservableObject {
     /// Where the durable stores live, exposed so diagnostics can read the
     /// persisted event log off the live @MainActor store.
     var applicationSupportDirectory: URL { repository.applicationSupportDirectory }
+    let piAccounts: PiAccounts?
     private let cliSwitcher: CLISwitcher
     private let claudeRotationRecoveryStore: ClaudeRotationRecoveryStoring
     let sharingVault: SharingVault?
@@ -200,6 +201,7 @@ final class AppState: ObservableObject {
     private var lastManualSwitchAt: [Provider: Date] = [:]
     /// `account-issues.json`, the CLI's view of `refreshStates`.
     private var accountIssueTracker = AccountIssueTracker()
+    private var lastPersistedPi: PiStatus?
     private var lastPersistedIssues: [String: [AccountIssue]]?
     /// Whether the current active account was chosen by the user rather than
     /// an automatic switch. A manual park is only ever left via the early-limit
@@ -236,6 +238,7 @@ final class AppState: ObservableObject {
     init(
         repository: ProfileRepository,
         cliSwitcher: CLISwitcher,
+        piAccounts: PiAccounts? = nil,
         claudeRotationRecoveryStore: ClaudeRotationRecoveryStoring = KeychainClaudeRotationRecoveryStore(),
         claudeRefreshCoordinator: ClaudeOAuthRefreshCoordinator = ClaudeOAuthRefreshCoordinator(),
         settings: SettingsStore? = nil,
@@ -245,6 +248,7 @@ final class AppState: ObservableObject {
     ) throws {
         self.repository = repository
         self.cliSwitcher = cliSwitcher
+        self.piAccounts = piAccounts
         self.claudeRotationRecoveryStore = claudeRotationRecoveryStore
         self.claudeRefreshCoordinator = claudeRefreshCoordinator
         self.sharingVault = sharingVault
@@ -301,6 +305,15 @@ final class AppState: ObservableObject {
         }
         startAuthPolling()
 
+        if let piAccounts {
+            $profiles.sink { [weak piAccounts] in piAccounts?.updateProfiles($0) }
+                .store(in: &cancellables)
+            piAccounts.$status.removeDuplicates().sink { [weak self] status in
+                guard let self else { return }
+                self.persistAccountIssues(states: self.refreshStates, accountIDs: Set(self.profiles.map(\.id)), pi: status)
+            }.store(in: &cancellables)
+        }
+
         self.settings.$refreshIntervalMinutes
             .dropFirst()
             .removeDuplicates()
@@ -330,7 +343,7 @@ final class AppState: ObservableObject {
             .combineLatest($profiles.map { Set($0.map(\.id)) }.removeDuplicates())
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
             .sink { [weak self] states, accountIDs in
-                self?.persistAccountIssues(states: states, accountIDs: accountIDs)
+                self?.persistAccountIssues(states: states, accountIDs: accountIDs, pi: self?.piAccounts?.status)
             }
             .store(in: &cancellables)
     }
@@ -2008,7 +2021,8 @@ final class AppState: ObservableObject {
                 return
             }
             let restored = await CredentialAccess.independentWorkflow {
-                await self.switchCLI(to: previous, interactive: false)
+                // Restoring the CLI after adding a login is not a user-requested Pi switch.
+                await self.switchCLI(to: previous, interactive: false, followPi: false)
             }
             if restored {
                 self.lastManualSwitchAt[provider] = manualSwitchAt
@@ -3502,6 +3516,7 @@ final class AppState: ObservableObject {
                         }
                     }
                 } else {
+                    try piAccounts?.forget(profile.id)
                     try cliSwitcher.deleteStoredSnapshot(
                         for: profile,
                         accessMode: .nonInteractive
@@ -3596,7 +3611,8 @@ final class AppState: ObservableObject {
     func switchCLI(
         to profile: AccountProfile,
         interactive: Bool = true,
-        automatic: Bool = false
+        automatic: Bool = false,
+        followPi: Bool = true
     ) async -> Bool {
         if profile.provider == .claude,
            !validateClaudeNativeConfiguration() {
@@ -3634,7 +3650,8 @@ final class AppState: ObservableObject {
                 return await switchCLI(
                     to: current,
                     interactive: interactive,
-                    automatic: false
+                    automatic: false,
+                    followPi: followPi
                 )
             }
 
@@ -3657,6 +3674,10 @@ final class AppState: ObservableObject {
                     automatic: automatic,
                     storedCredentialWorkflow: nil
                 )
+                if result, followPi, profile.provider == .codex,
+                   let warning = self.piAccounts?.followSwitch(to: profile.id) {
+                    self.statusMessage = "Codex switched. Pi stayed on its previous login. \(warning)"
+                }
                 self.logCredentialWorkflow(
                     workflow: "switch",
                     provider: profile.provider,
@@ -7803,14 +7824,9 @@ final class AppState: ObservableObject {
 
 // MARK: - Control socket
 
-/// `limit-lifeboat refresh` and `switch`, received over the control socket.
-///
-/// Both run through the app's existing workflows: `refreshAll()`, the
-/// explicit-Retry workflow (`retryRefresh`), and `switchCLI(to:)` with its
-/// provider gate, preflight and rollback. Nothing here reads or writes a
-/// credential directly. `interactive: false` matches the notification
-/// switch: there is no window to anchor a confirmation on, so problems come
-/// back as an error instead of a modal.
+/// Refresh, CLI switches and Pi switches use the same noninteractive
+/// workflows as the app. The handler never receives a credential, and
+/// returns problems as errors without opening a modal.
 extension AppState {
     /// How long a request may wait for a refresh that was already running.
     private static let controlJoinTimeout: TimeInterval = 150
@@ -7821,6 +7837,21 @@ extension AppState {
             return await controlRefresh(accountID: accountID)
         case .switchTo(let accountID):
             return await controlSwitch(accountID: accountID)
+        case .switchPi(let accountID):
+            guard let piAccounts, let profile = profiles.first(where: { $0.id == accountID && $0.provider == .codex })
+            else { return .failure(Self.accountNotFound) }
+            guard switchFlights[.codex] == nil, credentialMutationsInProgress[.codex] == nil else {
+                return .failure(ControlError(code: "busy", message: "A Codex operation is in progress. Try again later."))
+            }
+            guard let previous = piAccounts.use(accountID) else {
+                return .failure(ControlError(code: "switch_failed", message: piAccounts.message ?? "Could not switch Pi."))
+            }
+            return .success(ControlResult(
+                command: ControlCommand.switchPi.rawValue,
+                accounts: [controlOutcome(profile)],
+                previousAccountId: previous.uuidString,
+                alreadyActive: previous == accountID
+            ))
         }
     }
 
@@ -7951,12 +7982,14 @@ extension AppState {
         )
     }
 
-    /// Writes `account-issues.json` when the set of problems changes.
-    fileprivate func persistAccountIssues(states: [UUID: AccountRefreshState], accountIDs: Set<UUID>) {
-        let snapshot = accountIssueTracker.snapshot(states: states, knownAccounts: accountIDs)
-        guard snapshot.accounts != lastPersistedIssues else { return }
+    /// Writes `account-issues.json` when problems or local Pi links change.
+    fileprivate func persistAccountIssues(states: [UUID: AccountRefreshState], accountIDs: Set<UUID>, pi: PiStatus?) {
+        var snapshot = accountIssueTracker.snapshot(states: states, knownAccounts: accountIDs)
+        snapshot.pi = pi
+        guard pi != lastPersistedPi || snapshot.accounts != lastPersistedIssues else { return }
         do {
             try AccountIssueStore(applicationSupportDirectory: repository.applicationSupportDirectory).write(snapshot)
+            lastPersistedPi = pi
             lastPersistedIssues = snapshot.accounts
         } catch {
             AppLog.persistence.error("Could not save account issues: \(error.localizedDescription, privacy: .public)")

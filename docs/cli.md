@@ -12,9 +12,10 @@ Command Line & Status Line links it into `~/.local/bin`.
 | `preflight` | the process table and system memory | no |
 | `refresh [account-id]` | asks the app | **yes** |
 | `switch <account-id>` | asks the app | **yes** |
+| `switch-pi <account-id>` | asks the app to switch Pi only | **yes** |
 
 The read commands never contact Anthropic or OpenAI and never write anything.
-`refresh` and `switch` ask the running app to do the work over its control
+`refresh`, `switch` and `switch-pi` ask the running app to do the work over its control
 socket (see [Control socket](#control-socket)). The CLI itself never reads or
 writes a credential. Capture, rename and remove are only available in the app.
 
@@ -26,8 +27,8 @@ writes a credential. Capture, rename and remove are only available in the app.
 | 1 | Usage error (unknown command or option, bad id, `--days` out of range) |
 | 2 | The store could not be read |
 | 3 | `preflight`: memory is critically low |
-| 4 | `refresh`/`switch`: the app is not running (`app_not_running`) |
-| 5 | `refresh`/`switch`: the app could not do it (see `error.code`) |
+| 4 | `refresh`/`switch`/`switch-pi`: the app is not running (`app_not_running`) |
+| 5 | `refresh`/`switch`/`switch-pi`: the app could not do it (see `error.code`) |
 
 ## Schema versions
 
@@ -35,7 +36,7 @@ Every `--json` document carries `schema`. The current version is **2**.
 
 - **Schema 1** covered `status`, `list` and `active`.
 - **Schema 2** only adds things. It adds `issues` and `app` to those three
-  (with `--detail`), and the `history`, `sessions`, `refresh` and `switch`
+  (with `--detail`), and the `history`, `sessions`, `refresh`, `switch` and `switch-pi`
   documents. No schema 1 field was renamed, removed or given a new meaning.
 
 **Upgrading from 1.1.x:** since Limit Lifeboat 1.2.0 the default `--json`
@@ -61,7 +62,12 @@ are omitted when there is no value. They are never `null`.
   "generatedAt": "2026-10-18T14:00:00Z",
   "app": {                          // v2, --detail
     "running": true,                // the control socket answered just now
-    "issuesUpdatedAt": "…"          // optional; when the app last changed account-issues.json
+    "issuesUpdatedAt": "…",         // optional, last change to account-issues.json
+    "pi": {                         // optional, running app with locally linked Pi accounts
+      "accountIds": ["37B6ABE1-…"], // saved Codex profile IDs
+      "activeAccountId": "37B6ABE1-…", // omitted if the current Pi login is unknown
+      "followsCodex": false
+    }
   },
   "accounts": [
     {
@@ -207,12 +213,13 @@ state: `level` (`ok` | `caution` | `critical`), `availableBytes`,
 `sessionFootprintBytes`, `message` and related fields. It does not change
 with schema 2.
 
-## `refresh` and `switch`
+## `refresh`, `switch` and `switch-pi`
 
 ```bash
 limit-lifeboat refresh --json                 # every account
 limit-lifeboat refresh <account-id> --json    # one account
 limit-lifeboat switch <account-id> --json
+limit-lifeboat switch-pi <account-id> --json
 ```
 
 `refresh` with no id runs the app's normal refresh pass, or waits for the one
@@ -221,7 +228,18 @@ state (`read_failed`, `rotation_deferred`, `usage_paused`,
 `credential_repair_required`) goes through the same workflow as its Retry
 button. A healthy account is refreshed by a normal pass. `switch` runs the
 app's switch workflow (provider gate, target preflight, rollback) as a
-notification click does: no confirmation dialogs.
+notification click does, without confirmation dialogs.
+
+`switch-pi` changes only Pi's `openai-codex` default on the app's Mac.
+Both the current and requested accounts need saved Pi logins. Link each
+in [Settings](../README.md#pi-with-a-chatgpt-subscription). Pi handles
+authentication when used. This command never launches a model or changes
+the Codex CLI login. `previousAccountId` and `alreadyActive` refer to Pi
+for this command. `accounts[].isActive` always refers to the native CLI.
+When follow mode is on, a successful Codex `switch` also attempts a Pi
+switch. Check `status --detail --json` for the resulting `app.pi` state.
+Never infer Pi's default from the CLI flag or from a previous reading when
+`app.pi.activeAccountId` is absent.
 
 ```jsonc
 // success
@@ -229,7 +247,7 @@ notification click does: no confirmation dialogs.
   "schema": 2,
   "ok": true,
   "result": {
-    "command": "switch",            // refresh | switch
+    "command": "switch",            // refresh | switch | switch-pi
     "accounts": [                   // refresh: the account(s) refreshed; switch: the target
       {
         "id": "…", "provider": "claude", "label": "Spare",
@@ -267,7 +285,7 @@ notification click does: no confirmation dialogs.
 
 ## Control socket
 
-`refresh` and `switch` use a Unix domain socket the app creates at
+`refresh`, `switch` and `switch-pi` use a Unix domain socket the app creates at
 `~/Library/Application Support/LimitLifeboat/control.sock`
 (`LimitLifeboat-Dev` for development builds). The security design is in
 [SECURITY.md](../SECURITY.md#app-control-socket). In short:
@@ -275,8 +293,8 @@ notification click does: no confirmation dialogs.
 - the folder is `0700` and the socket `0600`;
 - the server checks every peer's uid with `getpeereid` before reading;
 - the client checks the socket and the server's uid;
-- only the `refresh` and `switch` intents exist;
-- both go through the app's existing workflows.
+- only the `refresh`, `switch` and `switch-pi` intents exist;
+- each request goes through the same app workflow as its corresponding button.
 
 Wire protocol, version 1. Over one connection the client sends one
 newline-terminated JSON request, the app sends one newline-terminated JSON
@@ -285,7 +303,7 @@ must arrive within 5 seconds.
 
 ```jsonc
 // request
-{ "v": 1, "id": "optional, echoed back", "command": "refresh" | "switch", "accountId": "UUID" }
+{ "v": 1, "id": "optional, echoed back", "command": "refresh" | "switch" | "switch-pi", "accountId": "UUID" }
 // response
 { "v": 1, "id": "…", "ok": true, "result": { /* as above */ } }
 { "v": 1, "id": "…", "ok": false, "error": { "code": "…", "message": "…" } }

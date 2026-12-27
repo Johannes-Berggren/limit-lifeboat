@@ -34,7 +34,7 @@ final class CLIControlAndSchemaV2EndToEndTests: XCTestCase {
     // MARK: - App closed
 
     func testRefreshAndSwitchReportAppNotRunningAsJSON() throws {
-        for arguments in [["refresh", "--json"], ["refresh", work.id.uuidString, "--json"], ["switch", spare.id.uuidString, "--json"]] {
+        for arguments in [["refresh", "--json"], ["refresh", work.id.uuidString, "--json"], ["switch", spare.id.uuidString, "--json"], ["switch-pi", spare.id.uuidString, "--json"]] {
             let result = try harness.run(arguments)
             XCTAssertEqual(result.status, 4, "\(arguments): exit 4 means the app is not running")
             let object = try json(result.stdout)
@@ -74,6 +74,8 @@ final class CLIControlAndSchemaV2EndToEndTests: XCTestCase {
 
     func testUsageErrorsAreCaughtBeforeTheSocket() throws {
         XCTAssertEqual(try harness.run(["switch"]).status, 1)
+        XCTAssertEqual(try harness.run(["switch-pi"]).status, 1)
+        XCTAssertEqual(try harness.run(["switch-pi", "bad-id"]).status, 1)
         XCTAssertEqual(try harness.run(["switch", "not-an-id"]).status, 1)
         XCTAssertEqual(try harness.run(["refresh", "a", "b"]).status, 1)
         // Capture, rename and remove are not CLI commands.
@@ -118,6 +120,44 @@ final class CLIControlAndSchemaV2EndToEndTests: XCTestCase {
         let text = try harness.run(["switch", spareID])
         XCTAssertEqual(text.status, 0)
         XCTAssertTrue(text.stdout.hasPrefix("Switched claude to Spare."), text.stdout)
+    }
+
+    func testPiMetadataAndSwitchAreSeparateFromCLIActivation() throws {
+        let seen = Seen()
+        let target = AccountProfile(provider: .codex, label: "Second")
+        let first = AccountProfile(provider: .codex, label: "First", isActiveCLI: true)
+        try harness.repository.saveProfiles([first, target])
+        var saved = AccountIssueSnapshot(updatedAt: Date(), accounts: [:])
+        saved.pi = PiStatus(accountIds: [first.id, target.id], activeAccountId: target.id, followsCodex: false)
+        try AccountIssueStore(applicationSupportDirectory: harness.store).write(saved)
+        let closed = try json(harness.run(["status", "--json", "--detail"]).stdout)
+        XCTAssertNil((closed["app"] as? [String: Any])?["pi"])
+
+        let server = ControlSocketServer(socketURL: harness.socketURL) { intent, id in
+            seen.add(intent)
+            return .success(ControlResult(
+                command: "switch-pi",
+                accounts: [ControlAccountOutcome(id: target.id.uuidString, provider: "codex", label: target.label,
+                    isActive: false, lastRefreshed: nil, ageSeconds: nil, issues: [])],
+                previousAccountId: first.id.uuidString, alreadyActive: false
+            ), id: id)
+        }
+        try server.start()
+        self.server = server
+        let report = try json(harness.run(["status", "--json", "--detail"]).stdout)
+        let app = try XCTUnwrap(report["app"] as? [String: Any])
+        let pi = try XCTUnwrap(app["pi"] as? [String: Any])
+        XCTAssertEqual(Set(pi.keys), ["activeAccountId", "accountIds", "followsCodex"])
+        XCTAssertEqual(pi["activeAccountId"] as? String, target.id.uuidString)
+        let pinned = try json(harness.run(["status", "--json", "--detail", "--schema", "1"]).stdout)
+        XCTAssertNil(pinned["app"])
+        let output = try harness.run(["switch-pi", target.id.uuidString, "--json"])
+        XCTAssertEqual(output.status, 0)
+        let payload = try XCTUnwrap(try json(output.stdout)["result"] as? [String: Any])
+        XCTAssertEqual(payload["command"] as? String, "switch-pi")
+        XCTAssertEqual(seen.all, [.switchPi(accountID: target.id)])
+        let text = try harness.run(["switch-pi", target.id.uuidString])
+        XCTAssertTrue(text.stdout.contains("Switched Pi to Second."))
     }
 
     func testAppFailureExitsFive() throws {
