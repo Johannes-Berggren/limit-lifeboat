@@ -35,6 +35,7 @@ final class AuthStateMonitor {
     init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         fileManager: FileManager = .default,
+        piOnly: Bool = false,
         onChange: @escaping @Sendable (Provider) -> Void
     ) {
         self.onChange = onChange
@@ -48,7 +49,7 @@ final class AuthStateMonitor {
         let codexAuth = homeDirectory
             .appendingPathComponent(".codex", isDirectory: true)
             .appendingPathComponent("auth.json")
-        targets = [
+        targets = piOnly ? [.codex: [homeDirectory.appendingPathComponent(".pi/agent/auth.json")]] : [
             .claude: [claudeJSON, claudeConfig],
             .codex: [codexAuth]
         ]
@@ -61,7 +62,7 @@ final class AuthStateMonitor {
         // directories appear and rearms them after atomic directory replaces.
         // Exact target signatures still gate onChange, so unrelated home
         // directory writes never become authentication changes.
-        reconcileWatches(for: .claude)
+        if !piOnly { reconcileWatches(for: .claude) }
         reconcileWatches(for: .codex)
     }
 

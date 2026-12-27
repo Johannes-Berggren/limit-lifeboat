@@ -14,14 +14,14 @@ import LimitLifeboatCore
 //      without its own authorization prompt, and a second writer racing the
 //      app is exactly the failure this project exists to avoid.
 //
-// `refresh` and `switch` therefore do not do the work themselves: they ask the
+// `refresh`, `switch` and `switch-pi` therefore do not do the work themselves: they ask the
 // running app over its control socket (ControlSocket.swift), and the app runs
 // its own refresh and switch workflows. This binary still never reads or
 // writes a credential. With the app closed they fail with `app_not_running`.
 //
 // Exit codes: 0 success, 1 usage error, 2 could not read the store,
 // 3 `preflight` found memory critically low, 4 the app is not running,
-// 5 the app could not complete `refresh` or `switch`.
+// 5 the app could not complete the requested action.
 
 let version = "1.1.0"
 
@@ -59,6 +59,7 @@ READ (from the app's local store; work with the app closed)
 ACT (asks the running app; exit 4 when it is not running)
   refresh [account-id]  Refresh usage, for one account or all of them
   switch <account-id>   Switch that provider's CLI to the account
+  switch-pi <account-id> Switch only Pi to a linked Codex account
 
 OPTIONS
   --json        Machine-readable output (schema \(CLIStatusReport.schemaVersion)), see docs/cli.md
@@ -138,7 +139,7 @@ guard let command = positional.first else {
     exit(ExitCode.usage.rawValue)
 }
 let operands = Array(positional.dropFirst())
-let maxOperands = ["refresh": 1, "switch": 1][command] ?? 0
+let maxOperands = ["refresh": 1, "switch": 1, "switch-pi": 1][command] ?? 0
 if operands.count > maxOperands {
     fail("unexpected argument '\(operands[maxOperands])'. Run --help.", .usage)
 }
@@ -199,7 +200,7 @@ if command == "preflight" {
     exit(assessment.isActionable && assessment.level == .critical ? ExitCode.memoryCritical.rawValue : ExitCode.success.rawValue)
 }
 
-guard ["status", "list", "active", "statusline", "history", "sessions", "refresh", "switch"].contains(command) else {
+guard ["status", "list", "active", "statusline", "history", "sessions", "refresh", "switch", "switch-pi"].contains(command) else {
     fail("unknown command '\(command)'. Run --help.", .usage)
 }
 
@@ -214,10 +215,10 @@ let socketURL = ControlSocketClient.socketURL(applicationSupportDirectory: store
 
 // MARK: - refresh / switch (through the app)
 
-if command == "refresh" || command == "switch" {
+if ControlCommand(rawValue: command) != nil {
     let accountID = operands.first
-    if command == "switch", accountID == nil {
-        fail("switch needs an account id. Find it with `limit-lifeboat list --json`.", .usage)
+    if command != "refresh", accountID == nil {
+        fail("\(command) needs an account id. Find it with `limit-lifeboat list --json`.", .usage)
     }
     if let accountID, UUID(uuidString: accountID) == nil {
         fail("'\(accountID)' is not an account id. Find it with `limit-lifeboat list --json`.", .usage)

@@ -54,6 +54,7 @@ public struct CLIStatusReport: Codable, Equatable, Sendable {
 public struct CLIAppState: Codable, Equatable, Sendable {
     /// Whether the app's control socket accepted a connection just now.
     public var running: Bool
+    public var pi: PiStatus?
     /// When the app last wrote `account-issues.json`; nil when it never has
     /// (an app build that predates schema 2, or one never launched).
     /// App-sourced issues are as of this instant.
@@ -292,6 +293,7 @@ public enum CLIStatusReportBuilder {
     ) -> CLIStatusReport {
         var copy = report
         copy.app = CLIAppState(running: appRunning, issuesUpdatedAt: issueSnapshot?.updatedAt)
+        if appRunning { copy.app?.pi = issueSnapshot?.pi }
         copy.accounts = report.accounts.map { account in
             var account = account
             let fromApp = issueSnapshot?.accounts[account.id] ?? []

@@ -226,7 +226,7 @@ public struct CodexIdentityReader {
         }
     }
 
-    private static func decodeJWTPayload(_ token: String) -> [String: Any]? {
+    package static func decodeJWTPayload(_ token: String) -> [String: Any]? {
         let parts = token.split(separator: ".")
         guard parts.count >= 2 else {
             return nil
