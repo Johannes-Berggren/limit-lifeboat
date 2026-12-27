@@ -166,15 +166,14 @@ final class DeliveryTests: XCTestCase {
         if !installed && ProcessInfo.processInfo.environment["REQUIRE_RELAY_TEST"] != "1" {
             throw XCTSkip("Install apps/relay dependencies to exercise the HTTP relay.")
         }
-        let server = Process(), input = Pipe(), output = Pipe()
+        let server = Process(), output = Pipe()
         server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         server.arguments = ["node", root.appendingPathComponent("test/fixture.mjs").path]
         server.environment = ["PATH": try XCTUnwrap(ProcessInfo.processInfo.environment["PATH"])]
-        server.standardInput = input
+        server.standardInput = FileHandle.nullDevice
         server.standardOutput = output
         try server.run()
         defer {
-            try? input.fileHandleForWriting.close()
             if server.isRunning { server.terminate() }
             server.waitUntilExit()
         }
@@ -213,11 +212,10 @@ final class DeliveryTests: XCTestCase {
             let challenge = try await post("options", ["action": action, "flow": flow.uuidString])
             XCTAssertEqual(challenge["device"] as? String, device.id.uuidString)
             XCTAssertEqual(challenge["mode"] as? String, "sample")
-            let options = try XCTUnwrap(challenge["options"] as? [String: Any])
-            var line = try JSONSerialization.data(withJSONObject: options)
-            line.append(10)
-            try input.fileHandleForWriting.write(contentsOf: line)
-            let result = try JSONSerialization.jsonObject(with: Data(read().utf8))
+            let options = try XCTUnwrap(challenge["options"] as? NSDictionary)
+            let assertion = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(read().utf8)) as? [String: Any])
+            XCTAssertEqual(try XCTUnwrap(assertion["options"] as? NSDictionary), options)
+            let result = try XCTUnwrap(assertion["response"] as? [String: Any])
             let finish = try await post("finish", ["flow": flow.uuidString, "response": result])
             XCTAssertEqual(finish["verified"] as? Bool, true)
             let signed = try await transport.send(relay.request("poll", identity: device, flow: flow, now: time))
