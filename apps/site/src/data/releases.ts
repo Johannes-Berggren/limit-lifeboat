@@ -15,6 +15,17 @@ export interface Release {
 
 export const releases: readonly Release[] = [
   {
+    version: "1.5.0",
+    date: "2026-12-27",
+    highlights: [
+      "Switch ChatGPT accounts in Pi independently of Codex. For each saved Codex account, sign in to Pi and choose Save current Pi login in Settings → Pi · ChatGPT. Lifeboat stores the login in Keychain on this Mac.",
+      "To have Pi follow manual and automatic Codex switches, turn on Follow Codex switches in Pi. It’s off by default and requires both Pi logins to be saved.",
+      "Renewing an expired login now restores the active account. If sign-in times out after three minutes, Lifeboat still recognizes the renewal for another 30 minutes.",
+      "The menu and Settings now warn you when macOS blocks notifications and show where to turn them back on.",
+      "Memory warnings no longer repeat every few minutes when usage hovers around the warning threshold.",
+    ],
+  },
+  {
     version: "1.4.0",
     date: "2026-12-14",
     highlights: [
