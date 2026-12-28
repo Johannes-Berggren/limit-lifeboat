@@ -188,6 +188,7 @@ final class AppState: ObservableObject {
     private var pendingClaudeLoginCompletion: PendingClaudeLoginCompletion?
     /// Sign-ins that should keep the active account but outlasted the watcher.
     private var lateSignIns: [Provider: LateSignIn] = [:]
+    private let loginStartQueue = LoginStartQueue()
     private var wakeObserver: NSObjectProtocol?
     private var cancellables: Set<AnyCancellable> = []
     /// Popover-open refreshes are throttled on attempts, not outcomes — an
@@ -375,6 +376,7 @@ final class AppState: ObservableObject {
         refreshTask = nil
         loginFollowUpTasks.values.forEach { $0.cancel() }
         loginFollowUpTasks.removeAll()
+        loginStartQueue.cancelAll()
         authPollTask?.cancel()
         authPollTask = nil
         reconciliationFlights.values.forEach { $0.task.cancel() }
@@ -2570,10 +2572,11 @@ final class AppState: ObservableObject {
     /// tokens are never used concurrently by this app.
     private func refreshCodexUsageImpl() async {
         lastCodexRefreshAttempt = Date()
+        let locatedPath = await cliSwitcher.locateExecutable(command: Provider.codex.commandName)
         let codexProfiles = profiles
             .filter { $0.provider == .codex }
             .sorted { $0.isActiveCLI && !$1.isActiveCLI }
-        guard let executablePath = cliSwitcher.resolveExecutablePath(command: Provider.codex.commandName) else {
+        guard let executablePath = locatedPath else {
             for profile in codexProfiles {
                 failCodexUsageRefresh(
                     for: profile,
@@ -3300,7 +3303,7 @@ final class AppState: ObservableObject {
         }
         defer { finishCredentialMutation(for: .codex, owner: mutationOwner) }
 
-        guard let executablePath = cliSwitcher.resolveExecutablePath(command: Provider.codex.commandName) else {
+        guard let executablePath = await cliSwitcher.locateExecutable(command: Provider.codex.commandName) else {
             let reason = "The Codex executable could not be found."
             codexResetStates[profile.id] = .failed(reason: reason)
             statusMessage = reason
@@ -4661,7 +4664,7 @@ final class AppState: ObservableObject {
         storedRecord: StoredCredentialRecord,
         storedCredentialWorkflow: SwitchStoredCredentialWorkflow
     ) async -> SwitchPreflightResult {
-        guard let executablePath = cliSwitcher.resolveExecutablePath(command: Provider.codex.commandName) else {
+        guard let executablePath = await cliSwitcher.locateExecutable(command: Provider.codex.commandName) else {
             return .temporarilyUnavailable(reason: "The Codex executable could not be found.")
         }
 
@@ -6312,7 +6315,7 @@ final class AppState: ObservableObject {
             }
         case .codex:
             lastCodexRefreshAttempt = Date()
-            if let executablePath = cliSwitcher.resolveExecutablePath(command: Provider.codex.commandName) {
+            if let executablePath = await cliSwitcher.locateExecutable(command: Provider.codex.commandName) {
                 await refreshCodexUsage(
                     for: profile,
                     executableURL: URL(fileURLWithPath: executablePath)
@@ -6458,7 +6461,8 @@ final class AppState: ObservableObject {
         statusMessage = "Copied the Codex server restart command. Run it in Terminal when your running work can be interrupted."
     }
 
-    /// Starts a login in Terminal. Returns false when it could not start; the
+    /// Starts a login in Terminal, or queues it until the provider's current
+    /// refresh or switch is done. Returns false when it could not start; the
     /// reason is then in `statusMessage`. With `notifiesOnLaunchFailure`, a
     /// launch that fails after that point is also reported by notification,
     /// for callers (a notification button) whose user is not looking at the
@@ -6473,67 +6477,126 @@ final class AppState: ObservableObject {
            !validateClaudeNativeConfiguration() {
             return false
         }
-        guard let mutationOwner = beginCredentialMutation(for: profile.provider) else {
-            statusMessage = "A \(profile.provider.displayName) credential operation is already in progress."
+        let provider = profile.provider
+        let request = LoginStartQueue.Request(
+            profileID: profile.id,
+            activateAfterLogin: activateAfterLogin,
+            notifiesOnLaunchFailure: notifiesOnLaunchFailure
+        )
+        // Another sign-in holds the provider until it finishes or times out.
+        // Its card is already in the menu, so leave that one alone.
+        let signInIsOpen = loginFollowUpTasks[provider] != nil
+            || (connectionProgress[provider]?.stage == .starting && !loginStartQueue.isWaiting(for: provider))
+        if signInIsOpen {
+            AppLog.credentials.notice("Sign-in refused: another \(provider.rawValue, privacy: .public) sign-in is open")
+            statusMessage = "Finish the \(provider.displayName) sign-in that is already open first."
             return false
         }
-        if profile.provider == .claude {
+        if !loginStartQueue.isWaiting(for: provider),
+           let mutationOwner = beginCredentialMutation(for: provider) {
+            launchCLILogin(request, provider: provider, mutationOwner: mutationOwner)
+            return true
+        }
+
+        AppLog.credentials.notice("Sign-in queued: \(provider.rawValue, privacy: .public) is busy")
+        connectionProgress[provider] = AccountConnectionProgress(
+            profileID: profile.id,
+            detail: "Terminal opens as soon as the current \(provider.displayName) refresh or switch is done.",
+            activateAfterLogin: activateAfterLogin
+        )
+        loginStartQueue.enqueue(
+            request,
+            for: provider,
+            acquire: { [weak self] in self?.beginCredentialMutation(for: provider) },
+            start: { [weak self] request, mutationOwner in
+                guard let self else { return }
+                guard let mutationOwner else {
+                    self.failLoginStart(
+                        request,
+                        provider: provider,
+                        detail: "\(provider.displayName) stayed busy, so the login did not start. Try again in a moment."
+                    )
+                    return
+                }
+                self.launchCLILogin(request, provider: provider, mutationOwner: mutationOwner)
+            }
+        )
+        return true
+    }
+
+    private func launchCLILogin(
+        _ request: LoginStartQueue.Request,
+        provider: Provider,
+        mutationOwner: UUID
+    ) {
+        if provider == .claude {
             pendingClaudeLoginCompletion = nil
             deferredClaudeLoginResume = false
         }
-        lateSignIns[profile.provider] = nil
-        switchReceipts[profile.provider] = nil
-        connectionProgress[profile.provider] = AccountConnectionProgress(
-            profileID: profile.id,
-            detail: "Preparing a safe \(profile.provider.displayName) login in Terminal…",
-            activateAfterLogin: activateAfterLogin
+        lateSignIns[provider] = nil
+        switchReceipts[provider] = nil
+        connectionProgress[provider] = AccountConnectionProgress(
+            profileID: request.profileID,
+            detail: "Preparing a safe \(provider.displayName) login in Terminal…",
+            activateAfterLogin: request.activateAfterLogin
         )
 
         Task { [weak self] in
             guard let self else { return }
+            // Looked up first: the steps below run without a pause, so that
+            // nothing can change between the checks and the launch.
+            let executablePath = await self.cliSwitcher.locateExecutable(command: provider.commandName)
             let counter = CredentialKeychainIOCounter()
             let started = await CredentialAccess.counting(counter) {
                 await CredentialAccess.nonInteractive {
-                    guard let request = self.revalidatedLoginRequest(
-                        for: profile.id,
-                        activateAfterLogin: activateAfterLogin
+                    guard let login = self.revalidatedLoginRequest(
+                        for: request.profileID,
+                        activateAfterLogin: request.activateAfterLogin
                     ) else {
                         return false
                     }
                     return self.beginCLILoginPrepared(
-                        for: request.profile,
-                        activateAfterLogin: request.activateAfterLogin
+                        for: login.profile,
+                        activateAfterLogin: login.activateAfterLogin,
+                        executablePath: executablePath
                     )
                 }
             }
             self.logCredentialWorkflow(
                 workflow: "login_launch",
-                provider: profile.provider,
+                provider: provider,
                 origin: "explicit_action",
                 access: "noninteractive",
                 status: started ? "launched" : "launch_failed",
                 counts: counter.snapshot
             )
             if !started {
-                let detail = self.statusMessage.isEmpty ? "Login could not start. Try again from this account." : self.statusMessage
-                self.setConnectionStage(
-                    for: profile.provider,
-                    stage: .failed,
-                    detail: detail
+                self.failLoginStart(
+                    request,
+                    provider: provider,
+                    detail: self.statusMessage.isEmpty
+                        ? "Login could not start. Try again from this account."
+                        : self.statusMessage
                 )
-                if notifiesOnLaunchFailure {
-                    self.usageAlertController.handleNotificationSwitchOutcome(
-                        title: "Could not renew \(profile.label)",
-                        body: detail
-                    )
-                }
-                self.finishCredentialMutation(
-                    for: profile.provider,
-                    owner: mutationOwner
-                )
+                self.finishCredentialMutation(for: provider, owner: mutationOwner)
             }
         }
-        return true
+    }
+
+    private func failLoginStart(
+        _ request: LoginStartQueue.Request,
+        provider: Provider,
+        detail: String
+    ) {
+        AppLog.credentials.notice("Sign-in did not start for \(provider.rawValue, privacy: .public)")
+        setConnectionStage(for: provider, stage: .failed, detail: detail)
+        if request.notifiesOnLaunchFailure {
+            let label = profiles.first { $0.id == request.profileID }?.label ?? "the account"
+            usageAlertController.handleNotificationSwitchOutcome(
+                title: "Could not renew \(label)",
+                body: detail
+            )
+        }
     }
 
     private struct RevalidatedLoginRequest {
@@ -6669,7 +6732,8 @@ final class AppState: ObservableObject {
     /// slot.
     private func beginCLILoginPrepared(
         for profile: AccountProfile,
-        activateAfterLogin: Bool
+        activateAfterLogin: Bool,
+        executablePath: String?
     ) -> Bool {
         // Not switching is only meaningful when there is a *different* active
         // account to preserve. With no active account (first login) or when
@@ -6749,12 +6813,14 @@ final class AppState: ObservableObject {
         let command = terminalLoginCommand(
             for: profile.provider,
             hasExistingSession: hasExistingSession,
-            exitWhenDone: false
+            exitWhenDone: false,
+            executablePath: executablePath
         )
         let launchedCommand = terminalLoginCommand(
             for: profile.provider,
             hasExistingSession: hasExistingSession,
-            exitWhenDone: true
+            exitWhenDone: true,
+            executablePath: executablePath
         )
         let linkNote = activate
             ? "The account links automatically after login."
@@ -6800,15 +6866,16 @@ final class AppState: ObservableObject {
     private func terminalLoginCommand(
         for provider: Provider,
         hasExistingSession: Bool,
-        exitWhenDone: Bool
+        exitWhenDone: Bool,
+        executablePath: String?
     ) -> String {
         let base = provider.terminalLoginCommand(
             hasExistingSession: hasExistingSession,
             exitWhenDone: exitWhenDone
         )
         var pathDirs = ["$HOME/.npm-global/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        if let resolved = cliSwitcher.resolveExecutablePath(command: provider.commandName) {
-            let dir = (resolved as NSString).deletingLastPathComponent
+        if let executablePath {
+            let dir = (executablePath as NSString).deletingLastPathComponent
             if !dir.isEmpty {
                 pathDirs.insert(dir, at: 0)
             }

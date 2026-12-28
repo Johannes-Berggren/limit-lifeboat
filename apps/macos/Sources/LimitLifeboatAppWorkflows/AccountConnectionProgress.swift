@@ -16,6 +16,15 @@ package struct AccountConnectionProgress: Equatable {
             default: return false
             }
         }
+
+        /// The user just started a sign-in or has to act on one, so its card
+        /// should be brought into view.
+        package var needsAttention: Bool {
+            switch self {
+            case .starting, .failed, .timedOut, .authorizationRequired: return true
+            default: return false
+            }
+        }
     }
 
     package var profileID: UUID

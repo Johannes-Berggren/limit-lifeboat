@@ -3148,7 +3148,7 @@ final class CLISwitcherTests: XCTestCase {
         }
     }
 
-    func testResolveExecutablePathFindsCommonCommand() throws {
+    func testLocateExecutableFindsCommonCommand() async throws {
         let fixture = try TemporaryFixture()
         defer { fixture.cleanup() }
         let switcher = CLISwitcher(
@@ -3158,12 +3158,13 @@ final class CLISwitcherTests: XCTestCase {
             claudeCLICredentialSource: FakeClaudeCLICredentialSource()
         )
 
-        let resolved = try XCTUnwrap(switcher.resolveExecutablePath(command: "ls"))
+        let located = await switcher.locateExecutable(command: "ls")
+        let resolved = try XCTUnwrap(located)
         XCTAssertTrue(resolved.hasPrefix("/"), "Expected an absolute path, got \(resolved)")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: resolved))
     }
 
-    func testResolveExecutablePathReturnsNilForUnknownCommand() throws {
+    func testLocateExecutableReturnsNilForUnknownCommand() async throws {
         let fixture = try TemporaryFixture()
         defer { fixture.cleanup() }
         let switcher = CLISwitcher(
@@ -3173,7 +3174,8 @@ final class CLISwitcherTests: XCTestCase {
             claudeCLICredentialSource: FakeClaudeCLICredentialSource()
         )
 
-        XCTAssertNil(switcher.resolveExecutablePath(command: "definitely-not-a-real-cli-xyzzy"))
+        let located = await switcher.locateExecutable(command: "definitely-not-a-real-cli-xyzzy")
+        XCTAssertNil(located)
     }
 
     func testCredentialAccessModePropagatesThroughSwitcherInterfaces() throws {
