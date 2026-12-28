@@ -41,7 +41,8 @@ both passkey offers under **Settings → Autofill & save**. Save a new
 Lifeboat item in a vault available on both Macs. Local samples use
 `localhost`, so choose the Lifeboat item on the second Mac.
 
-1. Open **Settings → Trusted Macs → Lifeboat account & automatic delivery**.
+1. A relay-configured development build opens **Settings → Trusted Macs**.
+   Use **Online sharing** for passkey sign-in and automatic delivery.
    Create an account on the first Mac. Compare the sign-in code in the
    browser with the one in Settings before approving. On each additional
    Mac, choose **Sign in with a passkey** and select the same passkey.

@@ -4,7 +4,6 @@ import LimitLifeboatSharing
 import SwiftUI
 
 struct DeliveryView: View {
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject var client: DeliveryClient
     @State private var label = ""
     @State private var value = ""
@@ -24,43 +23,34 @@ struct DeliveryView: View {
     private func short(_ id: UUID) -> String { String(id.uuidString.prefix(8)) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text("Lifeboat account").font(.title2.bold())
-                    Text(client.origin).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+            SettingsGroup("Online sharing") {
+                HStack {
+                    SettingsLabel("Lifeboat account", client.origin)
+                    Badge(text: client.synthetic ? "Samples only" : "Private preview",
+                          systemImage: client.synthetic ? "testtube.2" : "lock.fill", color: DS.accent)
+                    if client.busy { ProgressView().controlSize(.small) }
                 }
-                Spacer()
-                Text(client.synthetic ? "Samples only" : "Private preview")
-                    .font(.callout.weight(.medium)).foregroundStyle(.secondary)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }.padding()
-            Divider()
-            Form {
+                Divider()
                 if let summary = client.summary, summary.active {
                     account(summary)
-                    computers(summary)
-                    deliveries(summary)
-                    sources(summary)
-                    if !client.synthetic { runner(summary) }
                 } else {
                     login
                 }
-            }
-            .formStyle(.grouped)
-            .disabled(client.busy)
-            Divider()
-            HStack {
-                if client.busy { ProgressView().controlSize(.small) }
                 if let issue = client.issue {
-                    Text(issue).foregroundStyle(.red)
-                } else {
-                    Text(client.status).foregroundStyle(.secondary)
+                    StatusBanner(text: issue, systemImage: "exclamationmark.triangle.fill", color: DS.danger)
+                } else if !client.status.isEmpty {
+                    Text(client.status).font(.callout).foregroundStyle(.secondary)
                 }
-                Spacer()
-            }.padding()
+            }
+            if let summary = client.summary, summary.active {
+                computers(summary)
+                deliveries(summary)
+                sources(summary)
+                if !client.synthetic { runner(summary) }
+            }
         }
-        .frame(width: 590, height: 600)
+        .disabled(client.busy)
         .alert(item: $removal) { choice in
             Alert(title: Text(choice.title), message: Text(choice.message),
                   primaryButton: .destructive(Text("Remove"), action: choice.perform), secondaryButton: .cancel())
@@ -72,8 +62,9 @@ struct DeliveryView: View {
     }
 
     private var login: some View {
-        Section("Connect your Macs") {
-            Text("Create one account, then use the same passkey on each Mac. Pairing and sharing need separate approval on both Macs.")
+        VStack(alignment: .leading, spacing: DS.Spacing.md) {
+            SettingsLabel("Use the same passkey on each Mac",
+                          "Create an account only on your first Mac. Approve pairing and sharing separately on both Macs.")
             if let code = client.signInCode {
                 LabeledContent("Sign-in code", value: code).font(.system(.body, design: .monospaced).bold())
                 Text("Continue only if the code in the browser matches. This request lasts five minutes.")
@@ -86,8 +77,10 @@ struct DeliveryView: View {
                     }
                 }
             }
-            Text("Only named Claude Code setup tokens can be shared. Existing Claude sessions stay on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(client.synthetic
+                 ? "Test delivery with sample tokens. Your real logins stay on this Mac."
+                 : "Only named Claude Code setup tokens can be shared. Existing Claude sessions stay on this Mac.")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -98,9 +91,9 @@ struct DeliveryView: View {
     }
 
     private func account(_ summary: DeliverySummary) -> some View {
-        Section("Account") {
+        VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             if let account = summary.account {
-                LabeledContent("Lifeboat", value: short(account))
+                LabeledContent("Account ID", value: short(account))
             }
             LabeledContent("This Mac", value: short(summary.device))
             HStack {
@@ -112,7 +105,7 @@ struct DeliveryView: View {
     }
 
     private func computers(_ summary: DeliverySummary) -> some View {
-        Section("Your Macs") {
+        SettingsGroup("Your Macs") {
             if summary.available.isEmpty && summary.peers.isEmpty {
                 Text("Sign in on the other Mac with this passkey. It will appear here automatically.").foregroundStyle(.secondary)
             }
@@ -158,7 +151,7 @@ struct DeliveryView: View {
 
     @ViewBuilder private func deliveries(_ summary: DeliverySummary) -> some View {
         if !summary.access.isEmpty {
-            Section("Automatic delivery") {
+            SettingsGroup("Automatic delivery") {
                 ForEach(summary.access) { access in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -206,7 +199,7 @@ struct DeliveryView: View {
     }
 
     private func sources(_ summary: DeliverySummary) -> some View {
-        Section("Issued on this Mac") {
+        SettingsGroup("Issued on this Mac") {
             ForEach(summary.sources) { source in
                 HStack {
                     Text(source.label).bold()
@@ -275,7 +268,7 @@ struct DeliveryView: View {
     private func reset() { value = ""; replacing = nil; label = "" }
 
     private func runner(_ summary: DeliverySummary) -> some View {
-        Section("One Claude Code prompt") {
+        SettingsGroup("One Claude Code prompt") {
             Picker("Use", selection: $selected) {
                 Text("Choose a token").tag(UUID?.none)
                 ForEach(summary.sources.filter { !$0.rejected }) { source in

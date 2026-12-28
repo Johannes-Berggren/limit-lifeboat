@@ -54,7 +54,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .pi: "codex follow switching switches accounts add update save current login keychain forget sign in"
         case .browser: "extension stay connected switching accounts browser connection login sign in mcp server"
         case .commandLine: "cli terminal tools install the limit-lifeboat command show usage status line statusline claude code"
-        case .trustedMacs: "share sharing pair delivery account token"
+        case .trustedMacs: "online share sharing pair delivery account token passkey sign in trusted macs manual codes"
         }
     }
 

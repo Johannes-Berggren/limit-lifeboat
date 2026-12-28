@@ -147,6 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
+            // A relay-configured development build can run alongside the
+            // distribution app. Open its own sharing controls on launch.
+            if delivery != nil { state.openSettings() }
+
             if applicationVariant.supportsLaunchAtLogin, enableLaunchAtLogin {
                 do {
                     try SMAppService.mainApp.register()

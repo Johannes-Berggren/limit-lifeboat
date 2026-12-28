@@ -22,7 +22,8 @@ final class SettingsWindowController {
                     sharingVault: state.sharingVault,
                     delivery: state.delivery,
                     exportUsageHistory: { [weak state] in state?.exportAllUsageHistoryCSV() },
-                    applicationSupportDirectory: state.applicationSupportDirectory
+                    applicationSupportDirectory: state.applicationSupportDirectory,
+                    selection: state.delivery == nil ? .general : .trustedMacs
                 )
             )
             // Only enforce a minimum size from the content; without this the
@@ -30,7 +31,7 @@ final class SettingsWindowController {
             // height, which defeats scrolling and can exceed the screen.
             hosting.sizingOptions = [.minSize]
             let window = NSWindow(contentViewController: hosting)
-            window.title = "Limit Lifeboat Settings"
+            window.title = state.delivery == nil ? "Limit Lifeboat Settings" : "Limit Lifeboat Dev · Settings"
             window.styleMask = [.titled, .closable, .resizable]
             window.isReleasedWhenClosed = false
             // Open at a comfortable height that always fits on screen; the
@@ -118,7 +119,6 @@ struct SettingsView: View {
     @State private var launchAtLoginMessage: String?
     @State private var diagnosticsMessage: String?
     @State private var showingTrustedMacs = false
-    @State private var showingDelivery = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let minimumSize = NSSize(width: 680, height: 400)
@@ -165,9 +165,6 @@ struct SettingsView: View {
         .onChange(of: pages, initial: true) { _, matches in
             if !matches.contains(selection), let first = matches.first { selection = first }
         }
-        .sheet(isPresented: $showingDelivery) {
-            if let delivery { DeliveryView(client: delivery) }
-        }
         .sheet(isPresented: $showingTrustedMacs) {
             if let sharingVault { TrustedMacsView(vault: sharingVault) }
         }
@@ -205,12 +202,10 @@ struct SettingsView: View {
         case .commandLine:
             CommandLineSettings(commandLine: commandLine)
         case .trustedMacs:
-            SettingsGroup("Sharing") {
-                SettingsLabel("Pair your Macs to share Claude automation tokens.",
-                              "You choose which tokens to share. Your normal logins stay separate.")
-                if delivery != nil {
-                    Button("Lifeboat account & automatic delivery…") { showingDelivery = true }
-                }
+            if let delivery { DeliveryView(client: delivery) }
+            SettingsGroup("Manual pairing") {
+                SettingsLabel("Exchange codes directly",
+                              "Manual pairings are separate from online sharing. Your usual Claude and Codex logins stay on this Mac.")
                 Button("Manage trusted Macs…") { showingTrustedMacs = true }
             }
         }

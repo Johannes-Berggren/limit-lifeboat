@@ -20,6 +20,8 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertEqual(search("  pi  FOLLOW "), [.pi])
         XCTAssertEqual(search("Save current Pi login"), [.pi])
         XCTAssertEqual(search("Keychain"), [.pi])
+        XCTAssertEqual(search("online sharing"), [.trustedMacs])
+        XCTAssertEqual(search("passkey"), [.trustedMacs])
         XCTAssertEqual(search("cache"), [.notifications])
         XCTAssertEqual(search("memory graph"), [.sessions])
         XCTAssertEqual(search("csv"), [.updates])
