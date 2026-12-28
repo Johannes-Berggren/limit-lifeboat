@@ -2,6 +2,10 @@ import LimitLifeboatCore
 import LimitLifeboatAppWorkflows
 import SwiftUI
 
+private struct ConnectionCardID: Hashable {
+    let provider: Provider
+}
+
 struct MenuRootView: View {
     @ObservedObject var state: AppState
     @ObservedObject var settings: SettingsStore
@@ -23,38 +27,50 @@ struct MenuRootView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-                        if let shortfall = state.shortfall {
-                            shortfallBanner(shortfall)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+                            if let shortfall = state.shortfall {
+                                shortfallBanner(shortfall)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                            if notifications.notice.showsInMenu, let delivery = notifications.notice.delivery {
+                                NotificationNoticeView(
+                                    delivery: delivery,
+                                    openSystemSettings: { notifications.openSystemSettings() },
+                                    dismiss: { notifications.dismissNotice() }
+                                )
                                 .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        if notifications.notice.showsInMenu, let delivery = notifications.notice.delivery {
-                            NotificationNoticeView(
-                                delivery: delivery,
-                                openSystemSettings: { notifications.openSystemSettings() },
-                                dismiss: { notifications.dismissNotice() }
-                            )
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                        // Tight memory is urgent enough to lead; otherwise the
-                        // session list trails the accounts it is secondary to.
-                        if sessions.assessment.isActionable {
-                            memoryTrendStrip
-                            SessionsSectionView(monitor: sessions)
-                        }
-                        providerSection(.claude)
-                        providerSection(.codex)
-                        if !sessions.assessment.isActionable {
-                            // The graph stays even with no sessions to list.
-                            memoryTrendStrip
-                            if !sessions.rows.isEmpty {
+                            }
+                            // Tight memory is urgent enough to lead; otherwise the
+                            // session list trails the accounts it is secondary to.
+                            if sessions.assessment.isActionable {
+                                memoryTrendStrip
                                 SessionsSectionView(monitor: sessions)
                             }
+                            providerSection(.claude)
+                            providerSection(.codex)
+                            if !sessions.assessment.isActionable {
+                                // The graph stays even with no sessions to list.
+                                memoryTrendStrip
+                                if !sessions.rows.isEmpty {
+                                    SessionsSectionView(monitor: sessions)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .padding(.vertical, DS.Spacing.md)
+                    }
+                    // The card is above the accounts, so a Renew further
+                    // down the list would otherwise change nothing in view.
+                    .onChange(of: state.connectionProgress) { old, new in
+                        guard let provider = Provider.allCases.first(where: {
+                            new[$0]?.stage != old[$0]?.stage && new[$0]?.stage.needsAttention == true
+                        }) else { return }
+                        withAnimation(reduceMotion ? nil : DS.Motion.standard) {
+                            scroller.scrollTo(ConnectionCardID(provider: provider), anchor: .top)
                         }
                     }
-                    .padding(.horizontal, DS.Spacing.xl)
-                    .padding(.vertical, DS.Spacing.md)
                 }
 
                 footer
@@ -309,6 +325,7 @@ struct MenuRootView: View {
                     authorize: { Task { await state.authorizeClaudeKeychainAccess() } },
                     dismiss: { state.dismissConnectionProgress(for: provider) }
                 )
+                .id(ConnectionCardID(provider: provider))
             }
             if let receipt = state.switchReceipts[provider] {
                 SwitchReceiptView(

@@ -1164,7 +1164,14 @@ public final class CLISwitcher {
     /// match whatever the user gets when they type the command themselves, then
     /// falls back to well-known install locations. Returns `nil` when nothing
     /// resolves, so callers can fall back to the bare command name.
-    public func resolveExecutablePath(command: String) -> String? {
-        CLIExecutableResolver(homeDirectory: homeDirectory, fileManager: fileManager).resolve(command: command)
+    ///
+    /// Runs off the caller's thread: a login shell reads the user's whole shell
+    /// setup, which can take over a second, and on the main thread that froze
+    /// the menu on every refresh.
+    public func locateExecutable(command: String) async -> String? {
+        let homeDirectory = homeDirectory
+        return await Task.detached(priority: .userInitiated) {
+            CLIExecutableResolver(homeDirectory: homeDirectory, fileManager: .default).resolve(command: command)
+        }.value
     }
 }
