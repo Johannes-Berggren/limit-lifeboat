@@ -11,7 +11,7 @@ final class LoginStartQueueTests: XCTestCase {
     /// Opening the menu refreshes usage, and Renew was clicked while that
     /// refresh still owned Claude. The click has to survive it.
     func testClickDuringARefreshStartsOnceTheProviderIsFree() async {
-        let queue = LoginStartQueue(pollInterval: .milliseconds(1))
+        let queue = LoginStartQueue(wait: BusyProviderWait(pollInterval: .milliseconds(1)))
         let renew = request()
         let owner = UUID()
         var attempts = 0
@@ -38,7 +38,7 @@ final class LoginStartQueueTests: XCTestCase {
     }
 
     func testANewerClickReplacesTheWaitingOne() async {
-        let queue = LoginStartQueue(pollInterval: .milliseconds(1))
+        let queue = LoginStartQueue(wait: BusyProviderWait(pollInterval: .milliseconds(1)))
         let second = request(activate: true)
         var isFree = false
         var started: [LoginStartQueue.Request] = []
@@ -60,7 +60,7 @@ final class LoginStartQueueTests: XCTestCase {
 
     /// The user has to hear about it when the provider never becomes free.
     func testGivesUpWithoutAnOwner() async {
-        let queue = LoginStartQueue(pollInterval: .milliseconds(1), maximumAttempts: 3)
+        let queue = LoginStartQueue(wait: BusyProviderWait(pollInterval: .milliseconds(1), maximumAttempts: 3))
         var attempts = 0
         let done = expectation(description: "gave up")
 
@@ -79,7 +79,7 @@ final class LoginStartQueueTests: XCTestCase {
 
     /// A cancelled wait must not take the provider: nobody would release it.
     func testCancellingNeverTakesTheProvider() async throws {
-        let queue = LoginStartQueue(pollInterval: .milliseconds(1))
+        let queue = LoginStartQueue(wait: BusyProviderWait(pollInterval: .milliseconds(1)))
         queue.enqueue(request(), for: .claude, acquire: {
             XCTFail("took the provider after being cancelled")
             return UUID()

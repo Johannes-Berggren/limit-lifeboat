@@ -304,6 +304,15 @@ final class AccountSessionPolicyTests: XCTestCase {
         XCTAssertTrue(evaluation.manualSwitchEligibility.blockerReason?.contains("Repair") == true)
     }
 
+    /// The click waits for the refresh. Disabling the button for that moment
+    /// only made it look dead.
+    func testRefreshingAccountCanBeSwitchedToByHandOnly() {
+        let evaluation = evaluate(refreshState: .refreshing, expiresAt: nil)
+
+        XCTAssertTrue(evaluation.manualSwitchEligibility.isEligible)
+        XCTAssertFalse(evaluation.automaticSwitchEligibility.isEligible)
+    }
+
     func testForbiddenUsageAccessOffersRenewalWithoutClaimingLoginExpired() {
         let evaluation = evaluate(
             refreshState: .providerAccessForbidden(reason: "Ask your administrator."),

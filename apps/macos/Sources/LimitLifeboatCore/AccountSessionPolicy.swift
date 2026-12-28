@@ -243,7 +243,11 @@ public enum AccountSessionPolicy {
                 ? .blocked(reason: "Usage access must be restored before automatic switching.")
                 : .eligible
         case .refreshing:
-            return .blocked(reason: "Wait for the current refresh to finish before switching.")
+            // A switch the user asks for waits for the refresh, then checks the
+            // account again.
+            return automatic
+                ? .blocked(reason: "Wait for the current refresh to finish before switching.")
+                : .eligible
         case .rotationDeferred, .idleRefreshScheduled, .usagePaused:
             return automatic
                 ? .blocked(reason: "This login requires a deliberate credential refresh before switching.")

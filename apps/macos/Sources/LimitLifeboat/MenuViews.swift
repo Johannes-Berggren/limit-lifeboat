@@ -90,6 +90,7 @@ struct MenuRootView: View {
         return ShortfallBannerView(
             shortfall: shortfall,
             switchTargetLabel: target?.label,
+            isSwitching: state.switchTargets[shortfall.provider] != nil,
             park: { state.parkSuggestedSessions() },
             switchAccount: {
                 guard let target else { return }
@@ -348,15 +349,18 @@ struct MenuRootView: View {
                         now: sessionPolicyNow
                     ).manualSwitchEligibility
 
-                    if index == 1,
-                       profile.id == advisedID,
-                       let activeProfile,
-                       handoffEligibility.isEligible {
+                    let isSwitchTarget = state.switchTargets[provider] == profile.id
+                    let showsHandoff = index == 1 && activeProfile != nil
+                        && profile.id == advisedID && handoffEligibility.isEligible
+
+                    if showsHandoff, let activeProfile {
                         SwitchHandoffButton(
                             from: activeProfile,
                             to: profile,
                             reason: state.switchAdvice[provider]?.reason,
                             manualSwitchEligibility: handoffEligibility,
+                            isSwitching: isSwitchTarget,
+                            isBlocked: state.switchTargets[provider] != nil,
                             action: { await state.switchCLI(to: profile) }
                         )
                     }
@@ -382,6 +386,9 @@ struct MenuRootView: View {
                         // not the active-first display order of this loop.
                         priorityIndex: providerProfiles.firstIndex(where: { $0.id == profile.id }) ?? 0,
                         priorityCount: providerProfiles.count,
+                        // The button between the cards already shows it.
+                        showsSwitchProgress: isSwitchTarget && !showsHandoff,
+                        isSwitchBlocked: state.switchTargets[provider] != nil,
                         isExpanded: expansionBinding(for: profile),
                         historyRecords: { state.historyRecords(for: profile) },
                         switchCLI: {
@@ -452,9 +459,11 @@ private struct SwitchHandoffButton: View {
     let to: AccountProfile
     let reason: String?
     let manualSwitchEligibility: AccountSwitchEligibility
+    let isSwitching: Bool
+    /// A switch to any account of this provider is under way.
+    let isBlocked: Bool
     let action: () async -> Bool
 
-    @State private var isSwitching = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -464,11 +473,7 @@ private struct SwitchHandoffButton: View {
                 .frame(height: 1)
 
             Button {
-                Task {
-                    isSwitching = true
-                    _ = await action()
-                    isSwitching = false
-                }
+                Task { _ = await action() }
             } label: {
                 HStack(spacing: DS.Spacing.tight) {
                     if isSwitching {
@@ -491,7 +496,7 @@ private struct SwitchHandoffButton: View {
                 }
             }
             .buttonStyle(.plain)
-            .disabled(isSwitching || !manualSwitchEligibility.isEligible)
+            .disabled(isBlocked || !manualSwitchEligibility.isEligible)
             .help(
                 manualSwitchEligibility.blockerReason
                     ?? reason
@@ -529,6 +534,10 @@ struct AccountRowView: View {
     /// only appear when there is more than one account to order.
     var priorityIndex: Int = 0
     var priorityCount: Int = 1
+    /// A switch to this account was asked for and has not finished.
+    var showsSwitchProgress = false
+    /// A switch to any account of this provider is under way.
+    var isSwitchBlocked = false
     @Binding var isExpanded: Bool
     let historyRecords: () -> [UsageHistoryRecord]
     let switchCLI: () -> Void
@@ -588,6 +597,17 @@ struct AccountRowView: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
+            if showsSwitchProgress {
+                HStack(spacing: DS.Spacing.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Switching to this account…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+
             statusStrip
         }
         .padding(DS.Spacing.cardPadding)
@@ -599,6 +619,7 @@ struct AccountRowView: View {
         .onHover { isHovered = $0 }
         .animation(reduceMotion ? nil : DS.Motion.standard, value: isExpanded)
         .animation(reduceMotion ? nil : DS.Motion.quick, value: isHovered)
+        .animation(reduceMotion ? nil : DS.Motion.quick, value: showsSwitchProgress)
         .onAppear { presentationNow = Date() }
         .onReceive(presentationTicker) { presentationNow = $0 }
         .accessibilityActions {
@@ -729,7 +750,7 @@ struct AccountRowView: View {
                 Button("Switch CLI to This Account", systemImage: "arrow.triangle.2.circlepath") {
                     switchCLI()
                 }
-                .disabled(!presentation.manualSwitchEligibility.isEligible)
+                .disabled(isSwitchBlocked || !presentation.manualSwitchEligibility.isEligible)
                 .help(presentation.switchHelp)
                 Divider()
             }
@@ -888,7 +909,7 @@ struct AccountRowView: View {
                                 .controlSize(.small)
                                 .disabled(
                                     problem.action == .switchCLI
-                                        && !presentation.manualSwitchEligibility.isEligible
+                                        && (isSwitchBlocked || !presentation.manualSwitchEligibility.isEligible)
                                 )
                                 .help(
                                     problem.action == .switchCLI

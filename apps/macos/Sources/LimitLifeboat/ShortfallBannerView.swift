@@ -7,6 +7,8 @@ struct ShortfallBannerView: View {
     let shortfall: QuotaShortfall
     /// The account a switch would move to, when there is one with room.
     var switchTargetLabel: String?
+    /// A switch for this provider is already under way.
+    var isSwitching: Bool
     var park: () -> Void
     var switchAccount: () -> Void
     var resumeAll: () -> Void
@@ -66,9 +68,10 @@ struct ShortfallBannerView: View {
         if suggestion != nil || switchTargetLabel != nil || shortfall.parkedCount > 0 {
             HStack(spacing: DS.Spacing.sm) {
                 if let switchTargetLabel {
-                    Button("Switch to \(switchTargetLabel)", action: switchAccount)
+                    Button(isSwitching ? "Switching…" : "Switch to \(switchTargetLabel)", action: switchAccount)
                         .buttonStyle(.borderedProminent)
                         .tint(DS.accent)
+                        .disabled(isSwitching)
                 }
                 if let suggestion {
                     let title = QuotaShortfallText.parkButtonTitle(suggestion)
