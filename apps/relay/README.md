@@ -46,7 +46,11 @@ Lifeboat item in a vault available on both Macs. Local samples use
    Create an account on the first Mac. Compare the sign-in code in the
    browser with the one in Settings before approving. On each additional
    Mac, choose **Sign in with a passkey** and select the same passkey.
-   Each request lasts five minutes. Keep access to the passkey.
+   If several items appear, match the eight characters after “Lifeboat”
+   to the **Account ID** on the signed-in Mac. A rejected sign-in can be
+   retried while the code is visible. If the browser loses the result,
+   check **Trusted Macs** before starting again. Each request lasts
+   five minutes. Keep access to the passkey.
 2. On one Mac choose **Pair** next to the other Mac's identifier.
    Accept on the other Mac and compare all six groups on both screens.
    Confirm on both within ten minutes. Cancel if anything differs.

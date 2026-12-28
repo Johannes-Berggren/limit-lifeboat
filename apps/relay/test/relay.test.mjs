@@ -38,9 +38,11 @@ async function page(relay, device, action, prompt, delay = 0) {
   const { flow } = device.call('start');
   const elements = { h1: {}, '#status': {}, section: { hidden: true }, output: {}, button: {} };
   const source = readFileSync(new URL('../account.js', import.meta.url), 'utf8');
-  let now = 0;
+  let now = 0, timer;
   await runInNewContext('(async () => {\n' + source + '\n})()', {
-    performance: { now: () => now }, setTimeout() {}, clearTimeout() {},
+    performance: { now: () => now },
+    setTimeout(fn, delay) { timer = { fn, at: now + delay }; return timer; },
+    clearTimeout(id) { if (timer === id) timer = undefined; },
     location: { hash: '#' + action + '/' + flow }, history: { replaceState() {} },
     document: { querySelector: selector => elements[selector] },
     PublicKeyCredential: {
@@ -61,7 +63,7 @@ async function page(relay, device, action, prompt, delay = 0) {
   });
   now += delay;
   await elements.button.onclick();
-  return { elements, flow };
+  return { elements, flow, get timer() { return timer; } };
 }
 
 function extensionCredential(credential) {
@@ -95,9 +97,55 @@ test('an extension response still needs user verification before enrollment', as
   const relay = new Relay(':memory:', origin), mac = client(relay), key = authenticator();
   const { elements, flow } = await page(relay, mac, 'create',
     ({ publicKey }) => extensionCredential(key(publicKey, origin, false)));
-  assert.match(elements['#status'].textContent, /confirm verification/);
+  assert.match(elements['#status'].textContent, /couldn’t verify the new passkey/);
   assert.equal(elements.section.hidden, true);
   assert.equal(mac.call('poll', { flow }).pending, true);
+});
+
+test('a rejected login can retry with the original passkey and a new user prompt', async () => {
+  const relay = new Relay(':memory:', origin), mac = client(relay);
+  const key = authenticator(), other = authenticator();
+  const account = await client(relay).connect(key, 'create');
+  await client(new Relay(':memory:', origin)).connect(other, 'create');
+  let prompts = 0;
+  const tab = await page(relay, mac, 'login', ({ publicKey }) => {
+    prompts++;
+    const selected = prompts === 1 ? other : key;
+    return extensionCredential(selected(publicKey, origin, prompts !== 2));
+  }, 30000);
+  const { elements, flow } = tab;
+  assert.match(elements['#status'].textContent, /same Lifeboat item/);
+  assert.equal(tab.timer.at, 300000);
+  assert.equal(prompts, 1);
+  assert.equal(elements.section.hidden, false);
+  assert.equal(elements.button.disabled, false);
+  assert.equal(mac.call('poll', { flow }).pending, true);
+  await elements.button.onclick();
+  assert.match(elements['#status'].textContent, /verification prompt/);
+  assert.equal(tab.timer.at, 300000);
+  assert.equal(elements.button.disabled, false);
+  assert.equal(mac.call('poll', { flow }).pending, true);
+  await elements.button.onclick();
+  assert.equal(prompts, 3);
+  assert.equal(tab.timer, undefined);
+  assert.equal(elements.h1.textContent, 'Passkey verified');
+  assert.equal(elements.section.hidden, true);
+  assert.equal(mac.call('poll', { flow }).account, account);
+});
+
+test('a lost confirmation sends the user back to the app without retrying', async () => {
+  const relay = new Relay(':memory:', origin), mac = client(relay), key = authenticator();
+  const account = await client(relay).connect(key, 'create');
+  const finish = relay.finish.bind(relay);
+  relay.finish = async request => {
+    await finish(request);
+    throw Object.assign(new Error('lost reply'), { status: 503 });
+  };
+  const { elements, flow } = await page(relay, mac, 'login',
+    ({ publicKey }) => extensionCredential(key(publicKey, origin)));
+  assert.match(elements['#status'].textContent, /Check Trusted Macs/);
+  assert.equal(elements.section.hidden, true);
+  assert.equal(mac.call('poll', { flow }).account, account);
 });
 
 test('a canceled prompt can retry, but stale requests and incomplete responses stop', async () => {
