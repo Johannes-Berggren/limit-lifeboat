@@ -360,7 +360,9 @@ final class ControlSocketTests: XCTestCase {
         defer { close(fd) }
         ControlSocketFile.disableSIGPIPE(fd)
         XCTAssertEqual(ControlSocketFile.connect(fd, to: try XCTUnwrap(ControlSocketFile.makeAddress(socketURL.path))), 0)
+        let finished = DispatchSemaphore(value: 0)
         let trickler = Thread {
+            defer { finished.signal() }
             for _ in 0..<30 {
                 guard write(fd, "{", 1) == 1 else { return }
                 Thread.sleep(forTimeInterval: 0.2)
@@ -368,6 +370,12 @@ final class ControlSocketTests: XCTestCase {
         }
         let started = Date()
         trickler.start()
+        // Outlive the writer before `fd` closes. Otherwise it keeps writing to
+        // whatever another test opens under the same number.
+        defer {
+            shutdown(fd, SHUT_RDWR)
+            finished.wait()
+        }
         let line = ControlSocketFile.readLine(fd, limit: ControlProtocol.maxResponseBytes, timeout: 10) ?? Data()
         let elapsed = Date().timeIntervalSince(started)
 
