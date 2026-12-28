@@ -1,5 +1,6 @@
+import Combine
+import Foundation
 import LimitLifeboatCore
-import SwiftUI
 
 /// Links stay local to this Mac. The first explicit save enables monitoring,
 /// and forgetting the last login stops it. No background sign-in or renewal.
@@ -120,48 +121,5 @@ final class PiAccounts: ObservableObject {
         }
         publish(active: status?.activeAccountId)
         message = nil
-    }
-}
-
-struct PiAccountsSection: View {
-    @ObservedObject var accounts: PiAccounts
-    @State private var removing: AccountProfile?
-
-    var body: some View {
-        Section("Pi · ChatGPT") {
-            Text("Sign in separately for each saved Codex account, then save its Pi login in Keychain on this Mac.")
-                .font(.caption).foregroundStyle(.secondary)
-            Text("pi auth login openai-codex").font(.body.monospaced()).textSelection(.enabled)
-            Button("Save current Pi login") { accounts.refresh(save: true) }
-            ForEach(accounts.saved) { account in
-                LabeledContent(account.label) {
-                    if accounts.status?.activeAccountId == account.id {
-                        Text("Pi default").foregroundStyle(.secondary)
-                    } else {
-                        Button("Use in Pi") { accounts.use(account.id) }
-                            .disabled(accounts.status?.activeAccountId == nil)
-                    }
-                    Button("Forget…") { removing = account }
-                }
-            }
-            if let status = accounts.status {
-                Toggle("Follow Codex switches in Pi", isOn: Binding(
-                    get: { status.followsCodex }, set: { accounts.setFollowing($0) }
-                ))
-                Text("After a manual or automatic Codex switch, Pi follows only if both logins are saved. Existing sessions may keep their previous login.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let message = accounts.message {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            }
-        }
-        .alert("Forget saved Pi login?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { profile in
-            Button("Forget", role: .destructive) { try? accounts.forget(profile.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: { profile in
-            Text("This removes the Keychain copy for \(profile.label). Pi stays signed in.")
-        }
     }
 }
