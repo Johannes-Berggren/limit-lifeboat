@@ -17,6 +17,9 @@ final class AppState: ObservableObject {
     @Published var statusMessage = ""
     @Published private(set) var connectionProgress: [Provider: AccountConnectionProgress] = [:]
     @Published private(set) var switchReceipts: [Provider: AccountSwitchReceipt] = [:]
+    /// The account a switch the user asked for is moving to, from the click
+    /// until it is done, including the time it waits for a refresh.
+    @Published private(set) var switchTargets: [Provider: UUID] = [:]
     @Published private(set) var recheckingSwitchProviders: Set<Provider> = []
     /// Per-account, per-window burn-rate projections; only `.depletesAt`
     /// values render anything in the UI.
@@ -383,6 +386,7 @@ final class AppState: ObservableObject {
         reconciliationFlights.removeAll()
         switchFlights.values.forEach { $0.task.cancel() }
         switchFlights.removeAll()
+        switchTargets.removeAll()
         retryFlights.values.forEach { $0.task.cancel() }
         retryFlights.removeAll()
         usagePausedNotificationTasks.values.forEach { $0.cancel() }
@@ -3639,6 +3643,14 @@ final class AppState: ObservableObject {
             // Joining the automatic task would silently discard permission to
             // rotate a target that requires renewal.
             if existing.automatic {
+                switchTargets[profile.provider] = profile.id
+                // A switch the user started clears its own target. Every other
+                // way out has to do it here, or the buttons stay disabled.
+                defer {
+                    if switchFlights[profile.provider]?.automatic != false {
+                        switchTargets[profile.provider] = nil
+                    }
+                }
                 _ = await existing.task.value
                 if switchFlights[profile.provider]?.id == existing.id {
                     switchFlights[profile.provider] = nil
@@ -3647,9 +3659,7 @@ final class AppState: ObservableObject {
                     statusMessage = "That \(profile.provider.displayName) account is no longer available to switch to."
                     return false
                 }
-                if current.isActiveCLI {
-                    return true
-                }
+                if current.isActiveCLI { return true }
                 return await switchCLI(
                     to: current,
                     interactive: interactive,
@@ -3695,9 +3705,11 @@ final class AppState: ObservableObject {
             }
         }
         switchFlights[profile.provider] = (flightID, profile.id, automatic, task)
+        if !automatic { switchTargets[profile.provider] = profile.id }
         let result = await task.value
         if switchFlights[profile.provider]?.id == flightID {
             switchFlights[profile.provider] = nil
+            if !automatic { switchTargets[profile.provider] = nil }
         }
         if result, !automatic {
             // The switch transaction and its Claude lease have fully ended.
@@ -3711,6 +3723,35 @@ final class AppState: ObservableObject {
             }
         }
         return result
+    }
+
+    /// Takes the provider for a switch the user asked for. Opening the menu
+    /// starts a usage refresh that holds the provider for a few seconds, so a
+    /// click in that time waits for it. Returns nil, with the reason already
+    /// reported, when the switch cannot go ahead.
+    private func waitToSwitch(to profile: AccountProfile, interactive: Bool) async -> UUID? {
+        let provider = profile.provider
+        let details: String
+        switch await BusyProviderWait()(
+            unless: { signInIsOpen(for: provider) },
+            acquire: { beginCredentialMutation(for: provider) }
+        ) {
+        case .acquired(let owner):
+            return owner
+        case .cancelled:
+            return nil
+        case .blocked:
+            details = "Finish the \(provider.displayName) sign-in that is already open first."
+        case .timedOut:
+            details = "\(provider.displayName) stayed busy, so nothing was switched. Try again in a moment."
+        }
+        AppLog.credentials.notice("Switch did not start: \(provider.rawValue, privacy: .public) is busy")
+        reportSwitchProblem(
+            interactive: interactive,
+            message: "Could not switch to \(profile.label)",
+            details: details
+        )
+        return nil
     }
 
     private struct ClaudeLiveGenerationBaseline {
@@ -3751,18 +3792,28 @@ final class AppState: ObservableObject {
             }
         }
         if storedCredentialWorkflow == nil {
-            guard let mutationOwner = beginCredentialMutation(for: profile.provider) else {
-                if automatic {
+            let mutationOwner: UUID
+            if automatic {
+                guard let owner = beginCredentialMutation(for: profile.provider) else {
                     deferredAutomaticSwitchProviders.insert(profile.provider)
+                    statusMessage = "Automatic switch deferred while another credential operation is in progress."
+                    return false
                 }
-                statusMessage = interactive
-                    ? "A \(profile.provider.displayName) credential operation is already in progress."
-                    : (automatic
-                        ? "Automatic switch deferred while another credential operation is in progress."
-                        : "A \(profile.provider.displayName) credential operation is already in progress.")
-                return false
+                mutationOwner = owner
+            } else {
+                guard let owner = await waitToSwitch(to: profile, interactive: interactive) else {
+                    return false
+                }
+                mutationOwner = owner
             }
             defer { finishCredentialMutation(for: profile.provider, owner: mutationOwner) }
+
+            // The wait may have taken a while, so go by the account as it is now.
+            guard let current = profiles.first(where: { $0.id == profile.id }) else {
+                statusMessage = "That \(profile.provider.displayName) account is no longer available to switch to."
+                return false
+            }
+            if current.isActiveCLI, !profile.isActiveCLI { return true }
 
             if !interactive, profile.provider == .claude {
                 switch automaticClaudeLiveAccess() {
@@ -3828,7 +3879,7 @@ final class AppState: ObservableObject {
                 // of displaying a second password dialog.
                 return await CredentialAccess.nonInteractive {
                     await performSwitchCLI(
-                        to: profile,
+                        to: current,
                         interactive: true,
                         automatic: automatic,
                         storedCredentialWorkflow: workflow
@@ -3837,7 +3888,7 @@ final class AppState: ObservableObject {
             }
             return await CredentialAccess.nonInteractive {
                 await performSwitchCLI(
-                    to: profile,
+                    to: current,
                     interactive: false,
                     automatic: automatic,
                     storedCredentialWorkflow: workflow
@@ -6483,11 +6534,8 @@ final class AppState: ObservableObject {
             activateAfterLogin: activateAfterLogin,
             notifiesOnLaunchFailure: notifiesOnLaunchFailure
         )
-        // Another sign-in holds the provider until it finishes or times out.
-        // Its card is already in the menu, so leave that one alone.
-        let signInIsOpen = loginFollowUpTasks[provider] != nil
-            || (connectionProgress[provider]?.stage == .starting && !loginStartQueue.isWaiting(for: provider))
-        if signInIsOpen {
+        // The open one's card is already in the menu, so leave it alone.
+        if signInIsOpen(for: provider) {
             AppLog.credentials.notice("Sign-in refused: another \(provider.rawValue, privacy: .public) sign-in is open")
             statusMessage = "Finish the \(provider.displayName) sign-in that is already open first."
             return false
@@ -6522,6 +6570,13 @@ final class AppState: ObservableObject {
             }
         )
         return true
+    }
+
+    /// A sign-in holds its provider until it finishes or times out, which takes
+    /// minutes. One that is still waiting for its turn holds nothing.
+    private func signInIsOpen(for provider: Provider) -> Bool {
+        loginFollowUpTasks[provider] != nil
+            || (connectionProgress[provider]?.stage == .starting && !loginStartQueue.isWaiting(for: provider))
     }
 
     private func launchCLILogin(

@@ -21,17 +21,12 @@ package final class LoginStartQueue {
         }
     }
 
-    private let pollInterval: Duration
-    private let maximumAttempts: Int
+    private let wait: BusyProviderWait
     private var requests: [Provider: Request] = [:]
     private var waiters: [Provider: Task<Void, Never>] = [:]
 
-    /// Waits for at most two minutes by default: longer than a refresh that runs
-    /// into network timeouts, short enough that Terminal never opens long after
-    /// the user has moved on.
-    package init(pollInterval: Duration = .milliseconds(100), maximumAttempts: Int = 1_200) {
-        self.pollInterval = pollInterval
-        self.maximumAttempts = maximumAttempts
+    package init(wait: BusyProviderWait = BusyProviderWait()) {
+        self.wait = wait
     }
 
     deinit {
@@ -56,15 +51,12 @@ package final class LoginStartQueue {
     ) {
         requests[provider] = request
         guard waiters[provider] == nil else { return }
-        waiters[provider] = Task { @MainActor [weak self, pollInterval, maximumAttempts] in
-            var owner: UUID?
-            for _ in 0..<maximumAttempts {
-                try? await Task.sleep(for: pollInterval)
-                // Checked before acquiring: a cancelled wait must not take the
-                // provider with nobody left to release it.
-                guard !Task.isCancelled, self != nil else { return }
-                owner = acquire()
-                if owner != nil { break }
+        waiters[provider] = Task { @MainActor [weak self, wait] in
+            let owner: UUID?
+            switch await wait(acquire: acquire) {
+            case .acquired(let acquired): owner = acquired
+            case .timedOut: owner = nil
+            case .blocked, .cancelled: return
             }
             guard let self, let request = self.requests.removeValue(forKey: provider) else { return }
             self.waiters[provider] = nil
