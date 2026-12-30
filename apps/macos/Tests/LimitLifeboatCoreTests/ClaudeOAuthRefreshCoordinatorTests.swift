@@ -203,13 +203,11 @@ final class ClaudeOAuthRefreshCoordinatorTests: XCTestCase {
         holder.standardOutput = Pipe()
         holder.standardError = Pipe()
         try holder.run()
-        defer {
-            if holder.isRunning {
-                holder.terminate()
-                holder.waitUntilExit()
-            }
-        }
-        for _ in 0..<100 where !FileManager.default.fileExists(
+        // Not `waitUntilExit()`: on this async test's thread it can miss the
+        // exit and then never return.
+        defer { holder.terminate() }
+        // A busy machine can take seconds to start a shell.
+        for _ in 0..<2_000 where !FileManager.default.fileExists(
             atPath: coordinator.oauthRefreshLockURL.path
         ) {
             try await Task.sleep(nanoseconds: 5_000_000)

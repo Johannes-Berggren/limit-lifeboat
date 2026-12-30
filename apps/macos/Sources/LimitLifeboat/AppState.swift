@@ -7,6 +7,16 @@ import LimitLifeboatSharing
 import os
 import Security
 
+/// Why one requested switch did not happen, for whoever asked for it. The
+/// status line cannot tell: a usage refresh may have replaced it by then.
+@MainActor
+final class SwitchReport {
+    var problem: String?
+
+    // Used as a default argument, which is evaluated outside the main actor.
+    nonisolated init() {}
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published private(set) var profiles: [AccountProfile]
@@ -129,7 +139,8 @@ final class AppState: ObservableObject {
         id: UUID,
         profileID: UUID,
         automatic: Bool,
-        task: Task<Bool, Never>
+        task: Task<Bool, Never>,
+        report: SwitchReport
     )] = [:]
     /// Duplicate row Retry actions share one profile flight. Notification
     /// refreshes use a provider-scoped active-profile flight because their
@@ -929,7 +940,8 @@ final class AppState: ObservableObject {
             let previousLabel = activeProfile(for: provider)?.label
             // interactive: false — a notification click has no key window to
             // anchor confirmation modals on; problems surface as notifications.
-            if await switchCLI(to: target, interactive: false) {
+            let report = SwitchReport()
+            if await switchCLI(to: target, interactive: false, report: report) {
                 // The user chose this switch, so auto-switch must honor it the
                 // same way it honors an in-app manual switch.
                 lastManualSwitchAt[provider] = Date()
@@ -942,9 +954,7 @@ final class AppState: ObservableObject {
             } else {
                 usageAlertController.handleNotificationSwitchOutcome(
                     title: "Could not switch to \(target.label)",
-                    body: statusMessage.isEmpty
-                        ? "Open Limit Lifeboat for details."
-                        : statusMessage
+                    body: report.problem ?? "Open Limit Lifeboat for details."
                 )
             }
         case .alreadyActive(let label):
@@ -2026,9 +2036,10 @@ final class AppState: ObservableObject {
                   let previous = self.profiles.first(where: { $0.id == previousID }) else {
                 return
             }
+            let report = SwitchReport()
             let restored = await CredentialAccess.independentWorkflow {
                 // Restoring the CLI after adding a login is not a user-requested Pi switch.
-                await self.switchCLI(to: previous, interactive: false, followPi: false)
+                await self.switchCLI(to: previous, interactive: false, followPi: false, report: report)
             }
             if restored {
                 self.lastManualSwitchAt[provider] = manualSwitchAt
@@ -2037,7 +2048,7 @@ final class AppState: ObservableObject {
             } else {
                 self.usageAlertController.handleNotificationSwitchOutcome(
                     title: "\(signedIn.label) is now the active \(provider.displayName) account",
-                    body: "You signed in again, but Limit Lifeboat could not switch back to \(previous.label). \(self.statusMessage)"
+                    body: "You signed in again, but Limit Lifeboat could not switch back to \(previous.label). \(report.problem ?? "Open Limit Lifeboat for details.")"
                 )
             }
         }
@@ -3619,10 +3630,12 @@ final class AppState: ObservableObject {
         to profile: AccountProfile,
         interactive: Bool = true,
         automatic: Bool = false,
-        followPi: Bool = true
+        followPi: Bool = true,
+        report: SwitchReport = SwitchReport()
     ) async -> Bool {
         if profile.provider == .claude,
            !validateClaudeNativeConfiguration() {
+            report.problem = statusMessage
             return false
         }
         if let existing = switchFlights[profile.provider] {
@@ -3657,6 +3670,7 @@ final class AppState: ObservableObject {
                 }
                 guard let current = profiles.first(where: { $0.id == profile.id }) else {
                     statusMessage = "That \(profile.provider.displayName) account is no longer available to switch to."
+                    report.problem = statusMessage
                     return false
                 }
                 if current.isActiveCLI { return true }
@@ -3664,14 +3678,18 @@ final class AppState: ObservableObject {
                     to: current,
                     interactive: interactive,
                     automatic: false,
-                    followPi: followPi
+                    followPi: followPi,
+                    report: report
                 )
             }
 
             if existing.profileID == profile.id {
-                return await existing.task.value
+                let switched = await existing.task.value
+                report.problem = existing.report.problem
+                return switched
             }
             statusMessage = "A \(profile.provider.displayName) credential operation is already in progress."
+            report.problem = statusMessage
             return false
         }
 
@@ -3685,7 +3703,8 @@ final class AppState: ObservableObject {
                     to: profile,
                     interactive: interactive,
                     automatic: automatic,
-                    storedCredentialWorkflow: nil
+                    storedCredentialWorkflow: nil,
+                    report: report
                 )
                 if result, followPi, profile.provider == .codex,
                    let warning = self.piAccounts?.followSwitch(to: profile.id) {
@@ -3704,7 +3723,7 @@ final class AppState: ObservableObject {
                 return result
             }
         }
-        switchFlights[profile.provider] = (flightID, profile.id, automatic, task)
+        switchFlights[profile.provider] = (flightID, profile.id, automatic, task, report)
         if !automatic { switchTargets[profile.provider] = profile.id }
         let result = await task.value
         if switchFlights[profile.provider]?.id == flightID {
@@ -3774,11 +3793,21 @@ final class AppState: ObservableObject {
         interactive: Bool,
         automatic: Bool,
         storedCredentialWorkflow: SwitchStoredCredentialWorkflow?,
+        report: SwitchReport,
         claudeLeaseAcquired: Bool = false,
         allowUnverifiedTarget: Bool = false,
         targetVerifiedBeforeLease: Bool = false,
         preLeaseLiveGeneration: ClaudeLiveGenerationBaseline? = nil
     ) async -> Bool {
+        // Every failure below leaves its reason in the status line. Keep it
+        // before anything else can run: a usage refresh writes there too. The
+        // innermost frame returns first, and it knows the actual reason.
+        var switched = false
+        defer {
+            if !switched, report.problem == nil, !statusMessage.isEmpty {
+                report.problem = statusMessage
+            }
+        }
         // Refuse before any preflight work (which may refresh tokens) when
         // Codex keeps its login outside auth.json. restoreSnapshot enforces
         // the same rule at the write boundary.
@@ -3813,7 +3842,10 @@ final class AppState: ObservableObject {
                 statusMessage = "That \(profile.provider.displayName) account is no longer available to switch to."
                 return false
             }
-            if current.isActiveCLI, !profile.isActiveCLI { return true }
+            if current.isActiveCLI, !profile.isActiveCLI {
+                switched = true
+                return true
+            }
 
             if !interactive, profile.provider == .claude {
                 switch automaticClaudeLiveAccess() {
@@ -3877,23 +3909,27 @@ final class AppState: ObservableObject {
                 // prompt-capable Keychain operation. Preflight, capture,
                 // restore, validation, and rollback all fail closed instead
                 // of displaying a second password dialog.
-                return await CredentialAccess.nonInteractive {
+                switched = await CredentialAccess.nonInteractive {
                     await performSwitchCLI(
                         to: current,
                         interactive: true,
                         automatic: automatic,
-                        storedCredentialWorkflow: workflow
+                        storedCredentialWorkflow: workflow,
+                        report: report
                     )
                 }
+                return switched
             }
-            return await CredentialAccess.nonInteractive {
+            switched = await CredentialAccess.nonInteractive {
                 await performSwitchCLI(
                     to: current,
                     interactive: false,
                     automatic: automatic,
-                    storedCredentialWorkflow: workflow
+                    storedCredentialWorkflow: workflow,
+                    report: report
                 )
             }
+            return switched
         }
 
         guard let storedCredentialWorkflow else { return false }
@@ -4254,7 +4290,7 @@ final class AppState: ObservableObject {
                 return false
             }
             do {
-                let switched = try await claudeRefreshCoordinator.withLease(retrying: !automatic) { _ in
+                switched = try await claudeRefreshCoordinator.withLease(retrying: !automatic) { _ in
                     await self.performSwitchCLI(
                         to: profile,
                         // Any final failure UI is presented by the outer frame
@@ -4262,6 +4298,7 @@ final class AppState: ObservableObject {
                         interactive: false,
                         automatic: automatic,
                         storedCredentialWorkflow: storedCredentialWorkflow,
+                        report: report,
                         claudeLeaseAcquired: true,
                         allowUnverifiedTarget: acceptedUnverifiedTarget,
                         targetVerifiedBeforeLease: targetVerified,
@@ -4278,10 +4315,10 @@ final class AppState: ObservableObject {
                             reason: reason,
                             interactive: true
                         )
-                    } else if !statusMessage.isEmpty {
+                    } else if let problem = report.problem {
                         showError(
                             message: "Could not switch to \(profile.label)",
-                            details: statusMessage
+                            details: problem
                         )
                     }
                 }
@@ -4473,6 +4510,7 @@ final class AppState: ObservableObject {
                 lastManualSwitchAt[profile.provider] = Date()
             }
             scheduleNextBackgroundRefresh()
+            switched = true
             return true
         } catch {
             AppLog.switching.error("Switch to account \(profile.id, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
@@ -4789,7 +4827,8 @@ final class AppState: ObservableObject {
         interactive: Bool
     ) {
         guard interactive else {
-            statusMessage = "Automatic switch skipped: \(profile.label) needs login."
+            // Also reached from a notification or the command line tool.
+            statusMessage = "Could not switch to \(profile.label). \(reason)"
             return
         }
         let alert = NSAlert()
@@ -8066,12 +8105,12 @@ extension AppState {
             return .success(ControlResult(command: command, accounts: [controlOutcome(target)], alreadyActive: true))
         }
         let previous = activeProfile(for: target.provider)
-        guard await switchCLI(to: target, interactive: false) else {
+        let report = SwitchReport()
+        guard await switchCLI(to: target, interactive: false, report: report) else {
             return .failure(ControlError(
                 code: "switch_failed",
-                message: statusMessage.isEmpty
-                    ? "Could not switch to \(target.label). Open Limit Lifeboat for details."
-                    : statusMessage
+                message: report.problem
+                    ?? "Could not switch to \(target.label). Open Limit Lifeboat for details."
             ))
         }
         // A user chose this switch, so auto-switch honours it the same way
