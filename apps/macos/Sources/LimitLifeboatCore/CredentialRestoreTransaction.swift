@@ -26,6 +26,10 @@ struct CredentialRestoreHooks {
 /// removed after a validated commit or successful rollback. It is retained
 /// only when an outside change makes automatic rollback unsafe.
 final class CredentialRestoreTransaction {
+    /// How many outside rewrites of one file a restore merges into before it
+    /// gives up. They come seconds apart, and one attempt takes milliseconds.
+    private static let maximumAdoptedChanges = 5
+
     private let homeDirectory: URL
     private let backupDirectory: URL
     private let fileManager: FileManager
@@ -148,6 +152,31 @@ final class CredentialRestoreTransaction {
             }
         }
 
+        // Claude Code rewrites `.claude.json` every few seconds while sessions
+        // run. A rewrite that leaves this item's own fields alone says nothing
+        // about the login, so it becomes the new baseline to merge into and to
+        // roll back to. Returns false for a change that is a real conflict.
+        func adoptUnrelatedChange(to item: CredentialSnapshotItem, at destination: URL) throws -> Bool {
+            guard item.kind == .jsonFields,
+                  let baseline = baselines[destination.path],
+                  let backup = baselineBackupURLs[destination.path],
+                  let (current, generation) = stableContents(of: destination),
+                  ownedFields(of: item, matchIn: baseline, and: current) else {
+                return false
+            }
+            do {
+                try current.write(to: backup, options: [.atomic])
+                try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backup.path)
+            } catch {
+                throw CLISwitcherError.backupFailed(path: destination.path, underlying: error)
+            }
+            baselines[destination.path] = current
+            baselineFileGenerations[destination.path] = generation
+            baselinePermissions[destination.path] =
+                (try? fileManager.attributesOfItem(atPath: destination.path)[.posixPermissions]) as? Int
+            return true
+        }
+
         var liveKeychainBackup: Data?
         if snapshot.provider == .claude {
             // A failed keychain read must abort the restore before a single
@@ -211,50 +240,59 @@ final class CredentialRestoreTransaction {
                    !fileManager.fileExists(atPath: destination.path) {
                     continue
                 }
-                try hooks.beforeDestinationCheck?(destination)
-                let current = fileManager.fileExists(atPath: destination.path) ? try Data(contentsOf: destination) : nil
-                let matchesBaseline = baselineMatchesCurrentFile(
-                    at: destination,
-                    currentData: current,
-                    baselines: baselines,
-                    baselineGenerations: baselineFileGenerations,
-                    missingBaselines: missingBaselines
-                )
-                guard matchesBaseline else {
-                    throw CLISwitcherError.credentialConflict(destination.path)
-                }
-                try validateMutationLease?()
-                try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let written: Data
-                switch item.kind {
-                case .fullFile:
-                    written = item.contents
-                case .jsonFields:
-                    written = try mergeJSONFields(
-                        item.contents,
-                        ownedKeys: item.ownedJSONKeys,
-                        into: current,
-                        destinationPath: destination.path
-                    )
-                case .keychainJSONFields:
-                    preconditionFailure("Keychain items are restored after files")
-                }
-                try hooks.beforeDestinationWrite?(destination)
-                try validateMutationLease?()
-                let finalCurrent =
-                    fileManager.fileExists(atPath: destination.path)
-                    ? try Data(contentsOf: destination)
-                    : nil
-                guard baselineMatchesCurrentFile(
-                    at: destination,
-                    currentData: finalCurrent,
-                    baselines: baselines,
-                    baselineGenerations: baselineFileGenerations,
-                    missingBaselines: missingBaselines
-                ) else {
-                    throw CLISwitcherError.credentialConflict(
-                        destination.path
-                    )
+                var written = Data()
+                var adoptionsLeft = Self.maximumAdoptedChanges
+                while true {
+                    try hooks.beforeDestinationCheck?(destination)
+                    let current = fileManager.fileExists(atPath: destination.path) ? try Data(contentsOf: destination) : nil
+                    guard baselineMatchesCurrentFile(
+                        at: destination,
+                        currentData: current,
+                        baselines: baselines,
+                        baselineGenerations: baselineFileGenerations,
+                        missingBaselines: missingBaselines
+                    ) else {
+                        guard adoptionsLeft > 0, try adoptUnrelatedChange(to: item, at: destination) else {
+                            throw CLISwitcherError.credentialConflict(destination.path)
+                        }
+                        adoptionsLeft -= 1
+                        continue
+                    }
+                    try validateMutationLease?()
+                    try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    switch item.kind {
+                    case .fullFile:
+                        written = item.contents
+                    case .jsonFields:
+                        written = try mergeJSONFields(
+                            item.contents,
+                            ownedKeys: item.ownedJSONKeys,
+                            into: current,
+                            destinationPath: destination.path
+                        )
+                    case .keychainJSONFields:
+                        preconditionFailure("Keychain items are restored after files")
+                    }
+                    try hooks.beforeDestinationWrite?(destination)
+                    try validateMutationLease?()
+                    let finalCurrent =
+                        fileManager.fileExists(atPath: destination.path)
+                        ? try Data(contentsOf: destination)
+                        : nil
+                    guard baselineMatchesCurrentFile(
+                        at: destination,
+                        currentData: finalCurrent,
+                        baselines: baselines,
+                        baselineGenerations: baselineFileGenerations,
+                        missingBaselines: missingBaselines
+                    ) else {
+                        guard adoptionsLeft > 0, try adoptUnrelatedChange(to: item, at: destination) else {
+                            throw CLISwitcherError.credentialConflict(destination.path)
+                        }
+                        adoptionsLeft -= 1
+                        continue
+                    }
+                    break
                 }
                 try written.write(to: destination, options: [.atomic])
                 // Register the exact mutation before any later operation can
@@ -642,6 +680,35 @@ final class CredentialRestoreTransaction {
             return true
         }
         return missingBaselines.contains(url.path) && currentData == nil
+    }
+
+    /// Contents and generation that belong together, or nil when the file is
+    /// gone or keeps changing while it is read.
+    private func stableContents(of url: URL) -> (Data, FileGenerationStamp)? {
+        for _ in 0..<3 {
+            guard let before = try? fileGenerationStamp(at: url),
+                  let data = try? Data(contentsOf: url) else {
+                return nil
+            }
+            if (try? fileGenerationStamp(at: url)) == before { return (data, before) }
+        }
+        return nil
+    }
+
+    /// Whether every field a restore of `item` would touch is the same in both.
+    private func ownedFields(of item: CredentialSnapshotItem, matchIn first: Data, and second: Data) -> Bool {
+        guard let fields = jsonObject(item.contents),
+              let first = jsonObject(first),
+              let second = jsonObject(second) else {
+            return false
+        }
+        return Set(item.ownedJSONKeys ?? []).union(fields.keys).allSatisfy { key in
+            (first[key] as? NSObject) == (second[key] as? NSObject)
+        }
+    }
+
+    private func jsonObject(_ data: Data) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     private func keychainWriteOutcome(

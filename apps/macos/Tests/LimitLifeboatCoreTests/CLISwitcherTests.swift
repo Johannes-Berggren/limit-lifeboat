@@ -2316,6 +2316,156 @@ final class CLISwitcherTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.backups.path), [])
     }
 
+    /// Running Claude Code sessions rewrite `.claude.json` every few seconds.
+    /// That must not fail a switch, and their changes must survive it.
+    func testRestoreMergesIntoOutsideChangesThatLeaveTheAccountAlone() throws {
+        let fixture = try TemporaryFixture()
+        defer { fixture.cleanup() }
+        let claudeURL = try claudeSettings(in: fixture, account: "original", startups: 1)
+        var checks = 0
+        var writes = 0
+        let transaction = claudeSettingsTransaction(fixture, hooks: CredentialRestoreHooks(
+            beforeDestinationCheck: { _ in
+                checks += 1
+                if checks == 1 { _ = try self.claudeSettings(in: fixture, account: "original", startups: 2) }
+            },
+            beforeDestinationWrite: { _ in
+                writes += 1
+                if writes == 1 { _ = try self.claudeSettings(in: fixture, account: "original", startups: 3) }
+            }
+        ))
+
+        _ = try transaction.restore(claudeSettingsSnapshot(account: "target"), validateRestoredCredentials: { _ in })
+
+        let settings = try claudeSettingsValues(at: claudeURL)
+        XCTAssertEqual(settings.account, "target")
+        XCTAssertEqual(settings.startups, 3)
+        XCTAssertEqual(writes, 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.backups.path), [])
+    }
+
+    func testRestoreStillStopsWhenTheAccountChangedOutside() throws {
+        let fixture = try TemporaryFixture()
+        defer { fixture.cleanup() }
+        let claudeURL = try claudeSettings(in: fixture, account: "original", startups: 1)
+        let transaction = claudeSettingsTransaction(fixture, hooks: CredentialRestoreHooks(
+            beforeDestinationWrite: { _ in
+                _ = try self.claudeSettings(in: fixture, account: "someone-else", startups: 2)
+            }
+        ))
+
+        XCTAssertThrowsError(
+            try transaction.restore(claudeSettingsSnapshot(account: "target"), validateRestoredCredentials: { _ in })
+        ) { error in
+            guard case CLISwitcherError.credentialConflict(claudeURL.path) = error else {
+                return XCTFail("Expected credentialConflict, got \(error)")
+            }
+        }
+        let settings = try claudeSettingsValues(at: claudeURL)
+        XCTAssertEqual(settings.account, "someone-else")
+        XCTAssertEqual(settings.startups, 2)
+    }
+
+    /// A file that changes on every attempt must not keep the switch going.
+    func testRestoreGivesUpOnAFileThatNeverSettles() throws {
+        let fixture = try TemporaryFixture()
+        defer { fixture.cleanup() }
+        let claudeURL = try claudeSettings(in: fixture, account: "original", startups: 0)
+        var writes = 0
+        let transaction = claudeSettingsTransaction(fixture, hooks: CredentialRestoreHooks(
+            beforeDestinationWrite: { _ in
+                writes += 1
+                _ = try self.claudeSettings(in: fixture, account: "original", startups: writes)
+            }
+        ))
+
+        XCTAssertThrowsError(
+            try transaction.restore(claudeSettingsSnapshot(account: "target"), validateRestoredCredentials: { _ in })
+        ) { error in
+            guard case CLISwitcherError.credentialConflict = error else {
+                return XCTFail("Expected credentialConflict, got \(error)")
+            }
+        }
+        XCTAssertEqual(writes, 6)
+        let settings = try claudeSettingsValues(at: claudeURL)
+        XCTAssertEqual(settings.account, "original")
+        XCTAssertEqual(settings.startups, 6)
+    }
+
+    /// Going back to the contents from before the outside change would lose it.
+    func testRollbackKeepsAnOutsideChangeThatWasMergedIn() throws {
+        let fixture = try TemporaryFixture()
+        defer { fixture.cleanup() }
+        let claudeURL = try claudeSettings(in: fixture, account: "original", startups: 1)
+        var changed = false
+        let transaction = claudeSettingsTransaction(fixture, hooks: CredentialRestoreHooks(
+            beforeDestinationWrite: { _ in
+                guard !changed else { return }
+                changed = true
+                _ = try self.claudeSettings(in: fixture, account: "original", startups: 2)
+            },
+            afterDestinationWrite: { _ in throw InjectedRestoreFailure.afterWrite }
+        ))
+
+        XCTAssertThrowsError(
+            try transaction.restore(claudeSettingsSnapshot(account: "target"), validateRestoredCredentials: { _ in })
+        ) { error in
+            guard case InjectedRestoreFailure.afterWrite = error else {
+                return XCTFail("Expected the injected failure, got \(error)")
+            }
+        }
+        let settings = try claudeSettingsValues(at: claudeURL)
+        XCTAssertEqual(settings.account, "original")
+        XCTAssertEqual(settings.startups, 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.backups.path), [])
+    }
+
+    private func claudeSettings(in fixture: TemporaryFixture, account: String, startups: Int) throws -> URL {
+        let url = fixture.home.appendingPathComponent(".claude.json")
+        try Data(#"{"numStartups":\#(startups),"oauthAccount":{"accountUuid":"\#(account)"}}"#.utf8)
+            .write(to: url, options: [.atomic])
+        return url
+    }
+
+    private func claudeSettingsValues(at url: URL) throws -> (account: String?, startups: Int?) {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        return ((object["oauthAccount"] as? [String: Any])?["accountUuid"] as? String, object["numStartups"] as? Int)
+    }
+
+    private func claudeSettingsSnapshot(account: String) -> CredentialSnapshot {
+        CredentialSnapshot(provider: .claude, items: [
+            CredentialSnapshotItem(
+                relativePath: ".claude.json",
+                kind: .jsonFields,
+                contents: Data(#"{"oauthAccount":{"accountUuid":"\#(account)"}}"#.utf8),
+                posixPermissions: 0o600,
+                ownedJSONKeys: ClaudeCredentialAdapter.accountOwnedKeys
+            )
+        ])
+    }
+
+    private func claudeSettingsTransaction(
+        _ fixture: TemporaryFixture,
+        hooks: CredentialRestoreHooks
+    ) -> CredentialRestoreTransaction {
+        // Only `.claude.json`: the desktop config is not in the fixture, and a
+        // restore checks it as well.
+        func only(_ hook: ((URL) throws -> Void)?) -> ((URL) throws -> Void)? {
+            hook.map { hook in { if $0.lastPathComponent == ".claude.json" { try hook($0) } } }
+        }
+        return CredentialRestoreTransaction(
+            homeDirectory: fixture.home,
+            backupDirectory: fixture.backups,
+            fileManager: .default,
+            claudeCredentialSource: FakeClaudeCLICredentialSource(),
+            hooks: CredentialRestoreHooks(
+                beforeDestinationCheck: only(hooks.beforeDestinationCheck),
+                beforeDestinationWrite: only(hooks.beforeDestinationWrite),
+                afterDestinationWrite: only(hooks.afterDestinationWrite)
+            )
+        )
+    }
+
     func testRollbackDoesNotOverwriteChangeMadeAfterFirstWrite() throws {
         let fixture = try TemporaryFixture()
         defer { fixture.cleanup() }
