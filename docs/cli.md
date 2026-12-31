@@ -136,23 +136,40 @@ they are as of `app.issuesUpdatedAt`.
 
 ## View usage on another Mac
 
-With a connected bb CLI and its Lifeboat plugin, choose **Mac usage** in
-the menu and select an enrolled Mac. The button appears when bb is installed
-in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. Run Limit Lifeboat
-on the selected Mac to keep its readings current.
+1. Open the menu and choose **Mac usage**. The button appears when bb is
+   installed in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`.
+2. If the Mac belongs to a remote bb server, select its existing enrollment
+   under **bb connection**. The menu lists local bb machine folders in
+   `~/.bb-machines`. Only the bb command uses this selection.
+3. Select the source Mac. Keep Limit Lifeboat running there and enable the
+   Lifeboat plugin in bb. The menu now shows that Mac's Claude and Codex
+   memberships. **CLI default** is the login for new sessions on that Mac.
+   A running session may still use an earlier login.
+
+The menu bar marks remote limits **REMOTE**. On a display with a notch, a long
+title shortens to the limit with the least remaining quota per provider, or
+just **REMOTE** where space is tight. With a Mac pinned, the local title
+also adapts to fit and can shrink to the lifebuoy alone. Hover over the menu
+item or open it for the full list. Lifeboat remembers the source across
+launches. Choose **This Mac** to return to local accounts, stop remote
+checks and access local settings and sign-in actions. Opening a local
+notification also returns to local accounts. The local app's regular background
+work continues independently. A connection failure clears the remote numbers
+and keeps the source visible.
 
 If the bb connection is available only inside a bb terminal, open one on
 the Mac where you want the window to appear. From a checkout with the
 Xcode Command Line Tools installed, run
 [`apps/macos/scripts/open-mac-usage.sh`](../apps/macos/scripts/open-mac-usage.sh).
 An optional machine ID from `bb machine list --json` preselects the source.
-This opens the same window without starting another menu app.
+This opens a standalone viewer without starting another menu app.
 
-The viewer lists Macs through bb and runs
+The menu and standalone viewer list Macs through bb and run
 `bb lifeboat status --host <id> --json` on selection and once a minute
-until closed. ⌘R rereads the saved report. Provider refreshes stay on
-the source Mac. The viewer keeps account display fields in memory, clears
-readings on connection errors and has no controls for signing in or switching.
+while the source is selected, including when the popover is closed.
+⌘R rereads the saved report. Provider refreshes stay on the source Mac.
+Remote account details stay in memory. The remote view has no controls
+for signing in or switching accounts.
 Two memberships with the same address stay separate.
 
 ### Continue a live Claude Code session
@@ -171,9 +188,11 @@ Two memberships with the same address stay separate.
 This can change the focused thread in **all connected bb windows**. Use
 **Copy reference** if you prefer to navigate yourself. You still select
 the terminal in bb. The shortcut never sends keystrokes, reads terminal
-output or starts a process in that thread. Local preferences contain only
-the Mac, thread, terminal and (for a pair) environment IDs and terminal
-start times. **Unlink** removes the local shortcut and leaves the terminals
+output or starts a process in that thread. The menu stores the selected
+connection name, Mac ID and display mode. Each shortcut stores the Mac,
+thread, terminal and (for a pair) environment IDs and terminal start times.
+The standalone viewer and menu keep separate preferences.
+**Unlink** removes the local shortcut and leaves the terminals
 running. Without a standby, link a new terminal explicitly after an exit.
 
 You can also use Anthropic’s

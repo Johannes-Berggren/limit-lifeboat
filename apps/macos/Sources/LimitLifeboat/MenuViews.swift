@@ -1,3 +1,4 @@
+import Combine
 import LimitLifeboatCore
 import LimitLifeboatAppWorkflows
 import SwiftUI
@@ -8,6 +9,7 @@ private struct ConnectionCardID: Hashable {
 
 struct MenuRootView: View {
     @ObservedObject var state: AppState
+    @ObservedObject var macSource: MacMenuSource
     @ObservedObject var settings: SettingsStore
     @ObservedObject var updater: AppUpdater
     @ObservedObject var sessions: SessionMonitor
@@ -23,61 +25,68 @@ struct MenuRootView: View {
     var body: some View {
         ZStack {
             CalmWindowBackground()
-
-            VStack(alignment: .leading, spacing: 0) {
-                header
-
-                ScrollViewReader { scroller in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: DS.Spacing.xl) {
-                            if let shortfall = state.shortfall {
-                                shortfallBanner(shortfall)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                            if notifications.notice.showsInMenu, let delivery = notifications.notice.delivery {
-                                NotificationNoticeView(
-                                    delivery: delivery,
-                                    openSystemSettings: { notifications.openSystemSettings() },
-                                    dismiss: { notifications.dismissNotice() }
-                                )
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                            // Tight memory is urgent enough to lead; otherwise the
-                            // session list trails the accounts it is secondary to.
-                            if sessions.assessment.isActionable {
-                                memoryTrendStrip
-                                SessionsSectionView(monitor: sessions)
-                            }
-                            providerSection(.claude)
-                            providerSection(.codex)
-                            if !sessions.assessment.isActionable {
-                                // The graph stays even with no sessions to list.
-                                memoryTrendStrip
-                                if !sessions.rows.isEmpty {
-                                    SessionsSectionView(monitor: sessions)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, DS.Spacing.xl)
-                        .padding(.vertical, DS.Spacing.md)
-                    }
-                    // The card is above the accounts, so a Renew further
-                    // down the list would otherwise change nothing in view.
-                    .onChange(of: state.connectionProgress) { old, new in
-                        guard let provider = Provider.allCases.first(where: {
-                            new[$0]?.stage != old[$0]?.stage && new[$0]?.stage.needsAttention == true
-                        }) else { return }
-                        withAnimation(reduceMotion ? nil : DS.Motion.standard) {
-                            scroller.scrollTo(ConnectionCardID(provider: provider), anchor: .top)
-                        }
-                    }
-                }
-
-                footer
+            if macSource.remote {
+                MacMenuView(source: macSource, quit: { state.quit() })
+            } else {
+                localAccounts
             }
         }
         .frame(width: DS.Popover.width, height: DS.Popover.height)
         .tint(DS.accent)
+    }
+
+    private var localAccounts: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+
+            ScrollViewReader { scroller in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Spacing.xl) {
+                        if let shortfall = state.shortfall {
+                            shortfallBanner(shortfall)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                        if notifications.notice.showsInMenu, let delivery = notifications.notice.delivery {
+                            NotificationNoticeView(
+                                delivery: delivery,
+                                openSystemSettings: { notifications.openSystemSettings() },
+                                dismiss: { notifications.dismissNotice() }
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                        // Tight memory is urgent enough to lead; otherwise the
+                        // session list trails the accounts it is secondary to.
+                        if sessions.assessment.isActionable {
+                            memoryTrendStrip
+                            SessionsSectionView(monitor: sessions)
+                        }
+                        providerSection(.claude)
+                        providerSection(.codex)
+                        if !sessions.assessment.isActionable {
+                            // The graph stays even with no sessions to list.
+                            memoryTrendStrip
+                            if !sessions.rows.isEmpty {
+                                SessionsSectionView(monitor: sessions)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, DS.Spacing.xl)
+                    .padding(.vertical, DS.Spacing.md)
+                }
+                // The card is above the accounts, so a Renew further
+                // down the list would otherwise change nothing in view.
+                .onChange(of: state.connectionProgress) { old, new in
+                    guard let provider = Provider.allCases.first(where: {
+                        new[$0]?.stage != old[$0]?.stage && new[$0]?.stage.needsAttention == true
+                    }) else { return }
+                    withAnimation(reduceMotion ? nil : DS.Motion.standard) {
+                        scroller.scrollTo(ConnectionCardID(provider: provider), anchor: .top)
+                    }
+                }
+            }
+
+            footer
+        }
         .animation(reduceMotion ? nil : DS.Motion.standard, value: state.shortfall)
         .animation(reduceMotion ? nil : DS.Motion.standard, value: notifications.notice)
         .onAppear { sessionPolicyNow = Date() }
@@ -134,9 +143,9 @@ struct MenuRootView: View {
 
             Spacer()
 
-            if let reader = MacUsageReader.installed {
+            if MacUsageReader.installed != nil {
                 Button {
-                    MacUsageWindow.shared.show(reader: reader)
+                    macSource.showRemote()
                 } label: {
                     Label("Mac usage", systemImage: "desktopcomputer")
                         .font(.caption.weight(.medium))
