@@ -1,11 +1,12 @@
 import SwiftUI
 import LimitLifeboatCore
 
-/// The local provider controls are outside this view entirely. Only the
-/// source picker, saved usage and the user's verified bb link are available.
+/// The report never controls the local provider login. A separate, locally
+/// pinned shortcut can open Terminal on this Mac at the user's request.
 struct MacMenuView: View {
     @ObservedObject var source: MacMenuSource
     let quit: () -> Void
+    @State private var shortcutFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -16,8 +17,20 @@ struct MacMenuView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         MacSessionShortcut(reader: reader, host: machine.id, initialTerminal: nil, initialStandby: nil)
                         Divider()
-                        MacReportContents(machine: machine, report: source.report, failed: source.state == .failed)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        MacReportContents(
+                            machine: machine, report: source.report, failed: source.state == .failed,
+                            localShortcut: { account in
+                                guard let shortcut = LocalMacShortcut.resolve(host: machine.id, account: account)
+                                else { return nil }
+                                return {
+                                    Task { @MainActor in
+                                        do { try await shortcut.open(host: machine.id, account: account) }
+                                        catch { shortcutFailed = true }
+                                    }
+                                }
+                            }
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .id(source.revision)
                 } else if source.state == .loading {
@@ -37,6 +50,11 @@ struct MacMenuView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
+        }
+        .alert("Couldn’t open the local shortcut", isPresented: $shortcutFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check that the shortcut is still trusted and Terminal is available on this Mac.")
         }
     }
 
@@ -84,7 +102,7 @@ struct MacMenuView: View {
 
     private var footer: some View {
         HStack(spacing: DS.Spacing.md) {
-            Label("Sign-ins and files stay on the selected Mac.", systemImage: "eye")
+            Label("Usage comes from the selected Mac.", systemImage: "eye")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !source.choices.isEmpty || !source.connection.isEmpty {

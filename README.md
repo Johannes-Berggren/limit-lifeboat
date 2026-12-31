@@ -120,6 +120,8 @@ accounts, usage limits, and keeping work and personal accounts separate.
   Claude can [prefill the email for saved memberships](docs/cli.md#sign-in-for-local-files).
   Choose **Mac usage** to [show another Mac’s accounts in the menu](docs/cli.md#view-usage-on-another-mac).
   The menu bar marks the source **REMOTE**. Choose **This Mac** to return to local accounts.
+  To work with local files, [pin a local Terminal shortcut](docs/cli.md#open-a-local-shortcut-for-a-remote-membership)
+  for a Claude membership. **Open locally** uses the shortcut on the Mac in front of you.
   You can [continue a live Claude Code session](docs/cli.md#continue-a-live-claude-code-session)
   on that Mac without changing your local login. An optional
   [standby terminal](docs/cli.md#reconnect-automatically-after-claude-exits)

@@ -316,6 +316,7 @@ struct MacReportContents: View {
     let machine: UsageMac
     let report: MacUsageReport?
     let failed: Bool
+    var localShortcut: ((MacUsageReport.Account) -> (() -> Void)?)? = nil
 
     var body: some View {
         Group {
@@ -355,7 +356,7 @@ struct MacReportContents: View {
                                 .foregroundStyle(Color(nsColor: .systemBlue))
                         }
                         ForEach(rows) { account in
-                            MacAccountRow(account: account, now: now)
+                            MacAccountRow(account: account, now: now, openHere: localShortcut?(account))
                         }
                     }
                 }
@@ -371,6 +372,7 @@ struct MacReportContents: View {
 private struct MacAccountRow: View {
     let account: MacUsageReport.Account
     let now: Date
+    let openHere: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -383,6 +385,14 @@ private struct MacAccountRow: View {
                         .background(Color(nsColor: .systemBlue).opacity(0.12), in: Capsule())
                 }
                 Spacer()
+                if let openHere {
+                    Button(action: openHere) {
+                        Label("Open locally", systemImage: "terminal")
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Open your pinned shortcut in Terminal on this Mac. Check the membership before starting.")
+                }
                 if let date = account.reading?.lastRefreshed {
                     Text("Read \(date.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
                 }

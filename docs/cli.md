@@ -169,8 +169,38 @@ The menu and standalone viewer list Macs through bb and run
 while the source is selected, including when the popover is closed.
 ⌘R rereads the saved report. Provider refreshes stay on the source Mac.
 Remote account details stay in memory. The remote view has no controls
-for signing in or switching accounts.
+for changing the selected Mac's sign-in or switching its accounts.
 Two memberships with the same address stay separate.
+
+### Open a local shortcut for a remote membership
+
+In the main menu, **Open locally** opens a Terminal shortcut on the Mac
+in front of you. **Open thread** continues the existing session on the
+selected Mac. The percentages in the remote view always come from that Mac.
+
+To show **Open locally**, pin a local `.command` file for a Claude membership.
+Use a file you have reviewed and trust. Terminal runs it with your permissions.
+Keep secrets out of the file. For example, a shortcut can enter a local
+project and launch the official Claude Code CLI with its own local sign-in.
+The shortcut receives no arguments, account data or login from the other Mac.
+
+1. Find the Mac ID with `bb machine list --json` and the membership's `id`
+   with `bb lifeboat status --host <host_id> --json`. Use the membership ID
+   even if two memberships share an email.
+2. On the viewing Mac, from a checkout, run
+   [`apps/macos/scripts/pin-local-shortcut.sh`](../apps/macos/scripts/pin-local-shortcut.sh)
+   with `<host_id> <account_uuid> /path/to/your.command`.
+3. Reopen **Mac usage**. Select **Open locally** on the matching row and
+   check the membership in Terminal. Lifeboat cannot verify which login
+   the shortcut uses. Pin the shortcut on each Mac where you want it.
+
+The helper copies the shortcut to
+`~/Library/Application Support/LimitLifeboat/Local Shortcuts/<host_id>/<ACCOUNT_UUID>.command`
+and pins its SHA-256 digest in local app preferences. The file and both
+shortcut directories must be owned by you with mode `0700`. Edits to the
+installed file disable the button until you review it and pin that file
+again. To unlink, run the same helper with `--unlink` in place of the path.
+The file remains on disk. The standalone viewer does not launch shortcuts.
 
 ### Continue a live Claude Code session
 
