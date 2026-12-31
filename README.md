@@ -113,12 +113,12 @@ accounts, usage limits, and keeping work and personal accounts separate.
   account's saved OAuth credentials, with Claude Code's local `/usage` view as
   a fallback. Codex usage is fetched through the locally installed Codex app
   server for every saved account, with recent local session data as an
-  active-account fallback. Failed accounts retain their last reading and show
-  its age.
-- **Expired logins stay actionable.** Recoverable Claude credentials refresh
-  silently. Rejected logins retain their last reading and show a **Log In**
-  action without opening a background dialog; Retry and Switch can offer to
-  authenticate again.
+  active-account fallback. The menu hides percentages once a window resets,
+  a reading is over 30 minutes old or the account needs a new login.
+- **CLI default** marks the account selected for new terminal sessions on
+  this Mac. When it needs a new sign-in, choose **Log In** or **Renew**.
+  You can also [view another Mac’s usage through bb](docs/cli.md#view-usage-on-another-mac)
+  without changing the local selection.
 - **Earned Codex resets stay explicit.** A reset badge appears only when the
   installed Codex app server exposes OpenAI's earned-reset capability. You can
   inspect backend-provided details and expirations, then confirm use of one

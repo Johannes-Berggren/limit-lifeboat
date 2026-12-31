@@ -209,7 +209,7 @@ final class MenuBarSummaryTests: XCTestCase {
         XCTAssertTrue(noActive.activeProviderLimits.isEmpty)
     }
 
-    func testStaleHealthyReadingIsMarkedStale() {
+    func testStaleHealthyReadingNeverAppearsInMenuOrTooltip() {
         let now = Date(timeIntervalSince1970: 10_000)
         let profile = AccountProfile(provider: .codex, label: "Codex", isActiveCLI: true)
         let snapshot = UsageSnapshotFactory.snapshot(
@@ -232,10 +232,11 @@ final class MenuBarSummaryTests: XCTestCase {
             now: now
         )
 
-        XCTAssertEqual(summary.codexValue, "S 80% W –*")
-        XCTAssertEqual(summary.compactValue, "80%")
+        XCTAssertEqual(summary.codexValue, "S ? W ?")
         XCTAssertEqual(summary.riskLevel, .stale)
-        XCTAssertEqual(summary.activeProviderLimits[0].limits[0].riskLevel, .stale)
+        XCTAssertEqual(summary.compactValue, "?")
+        XCTAssertFalse(summary.accessibilityText.contains("80 percent"))
+        XCTAssertTrue(summary.activeProviderLimits[0].limits.isEmpty)
     }
 
     func testCompactValueChoosesTightestWindowAcrossActiveProviders() {

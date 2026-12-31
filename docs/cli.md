@@ -134,6 +134,34 @@ App-sourced issues come from `account-issues.json`, which the app rewrites
 whenever an account's refresh state changes. While `app.running` is false,
 they are as of `app.issuesUpdatedAt`.
 
+## View usage on another Mac
+
+With a connected bb CLI and its Lifeboat plugin, choose **Mac usage** in
+the menu and select an enrolled Mac. The button appears when bb is installed
+in `~/.local/bin`, `/opt/homebrew/bin` or `/usr/local/bin`. Run Limit Lifeboat
+on the selected Mac to keep its readings current.
+
+If the bb connection is available only inside a bb terminal, open one on
+the Mac where you want the window to appear. From a checkout with the
+Xcode Command Line Tools installed, run
+[`apps/macos/scripts/open-mac-usage.sh`](../apps/macos/scripts/open-mac-usage.sh).
+An optional machine ID from `bb machine list --json` preselects the source.
+This opens the same window without starting another menu app.
+
+The viewer lists Macs through bb and runs
+`bb lifeboat status --host <id> --json` on selection and once a minute
+until closed. ⌘R rereads the saved report. Provider refreshes stay on
+the source Mac. The viewer keeps account display fields in memory, clears
+readings on connection errors and has no controls for signing in or switching.
+Two memberships with the same address stay separate.
+
+**Using Claude Code from the other Mac.** Open a bb terminal on the Mac
+where the project and Claude login live. You can also use Anthropic’s
+[Remote Control](https://code.claude.com/docs/en/remote-control) with the
+same account and organization. For projects running locally, use Claude’s
+[own sign-in for each account](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
+The viewer never transfers [Claude session credentials](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
 ## `history --json [--days N]`
 
 Saved-account usage history. `N` is 1 to 30, default 7. The app keeps 30 days.

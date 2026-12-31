@@ -71,32 +71,31 @@ public enum MenuBarSummaryProjector {
         snapshots: [UUID: UsageSnapshot],
         now: Date = Date()
     ) -> MenuBarSummary {
+        // Normalize once so the title, tooltip and VoiceOver agree, even
+        // when only one window has reset.
+        let active = profiles.filter(\.isActiveCLI)
+        let hasReading = active.contains { snapshots[$0.id] != nil }
+        let snapshots = snapshots.compactMapValues { $0.currentMenuReading(asOf: now) }
         let selected = mostRelevantActiveWindow(
             profiles: profiles,
             snapshots: snapshots
         )
         return MenuBarSummary(
-            claudeValue: providerValue(.claude, profiles: profiles, snapshots: snapshots, now: now),
-            codexValue: providerValue(.codex, profiles: profiles, snapshots: snapshots, now: now),
-            accessibilityText: accessibilitySummary(profiles: profiles, snapshots: snapshots, now: now),
+            claudeValue: providerValue(.claude, profiles: profiles, snapshots: snapshots),
+            codexValue: providerValue(.codex, profiles: profiles, snapshots: snapshots),
+            accessibilityText: accessibilitySummary(profiles: profiles, snapshots: snapshots),
             riskLevel: highestRisk(
                 profiles: profiles,
                 snapshots: snapshots,
                 selected: selected,
-                now: now
+                hadReading: hasReading
             ),
             compactValue: compactValue(profiles: profiles, selected: selected),
             activeProviderLimits: activeProviderLimits(
                 profiles: profiles,
-                snapshots: snapshots,
-                now: now
+                snapshots: snapshots
             )
         )
-    }
-
-    private struct SelectedWindow {
-        var window: UsageWindow
-        var snapshot: UsageSnapshot
     }
 
     private static func activeProfile(_ provider: Provider, profiles: [AccountProfile]) -> AccountProfile? {
@@ -106,8 +105,7 @@ public enum MenuBarSummaryProjector {
     private static func providerValue(
         _ provider: Provider,
         profiles: [AccountProfile],
-        snapshots: [UUID: UsageSnapshot],
-        now: Date
+        snapshots: [UUID: UsageSnapshot]
     ) -> String {
         guard let profile = activeProfile(provider, profiles: profiles) else {
             return "–"
@@ -122,9 +120,6 @@ public enum MenuBarSummaryProjector {
         if snapshot.billingUsageMode == .overLimitPayAsYouGo {
             value += " PAYG"
         }
-        if snapshot.isStale(asOf: now) {
-            value += "*"
-        }
         return value
     }
 
@@ -135,8 +130,7 @@ public enum MenuBarSummaryProjector {
 
     private static func activeProviderLimits(
         profiles: [AccountProfile],
-        snapshots: [UUID: UsageSnapshot],
-        now: Date
+        snapshots: [UUID: UsageSnapshot]
     ) -> [MenuBarProviderLimits] {
         Provider.allCases.compactMap { provider in
             guard let profile = activeProfile(provider, profiles: profiles) else {
@@ -146,17 +140,14 @@ public enum MenuBarSummaryProjector {
                 return MenuBarProviderLimits(provider: provider, limits: [])
             }
 
-            let isStale = snapshot.isStale(asOf: now)
             let limits = snapshot.orderedDisplayWindows.map { window in
                 MenuBarLimitValue(
                     label: shortLabel(for: window),
                     usedPercent: UsagePercent.rounded(window.usedPercent),
-                    riskLevel: isStale
-                        ? .stale
-                        : min(
-                            window.riskLevel,
-                            UsageThresholds.standard.riskLevel(usedPercent: window.usedPercent)
-                        )
+                    riskLevel: min(
+                        window.riskLevel,
+                        UsageThresholds.standard.riskLevel(usedPercent: window.usedPercent)
+                    )
                 )
             }
             return MenuBarProviderLimits(provider: provider, limits: limits)
@@ -189,10 +180,10 @@ public enum MenuBarSummaryProjector {
 
     private static func compactValue(
         profiles: [AccountProfile],
-        selected: SelectedWindow?
+        selected: UsageWindow?
     ) -> String {
         if let selected {
-            return percentValue(selected.window)
+            return percentValue(selected)
         }
         return profiles.contains(where: \.isActiveCLI) ? "?" : "–"
     }
@@ -203,8 +194,8 @@ public enum MenuBarSummaryProjector {
     private static func mostRelevantActiveWindow(
         profiles: [AccountProfile],
         snapshots: [UUID: UsageSnapshot]
-    ) -> SelectedWindow? {
-        var selected: SelectedWindow?
+    ) -> UsageWindow? {
+        var selected: UsageWindow?
         for provider in Provider.allCases {
             guard let profile = activeProfile(provider, profiles: profiles),
                   let snapshot = snapshots[profile.id] else {
@@ -213,8 +204,8 @@ public enum MenuBarSummaryProjector {
             guard let window = snapshot.mostRelevantWindow else {
                 continue
             }
-            if selected == nil || window.usedPercent > selected!.window.usedPercent {
-                selected = SelectedWindow(window: window, snapshot: snapshot)
+            if selected == nil || window.usedPercent > selected!.usedPercent {
+                selected = window
             }
         }
         return selected
@@ -223,8 +214,8 @@ public enum MenuBarSummaryProjector {
     private static func highestRisk(
         profiles: [AccountProfile],
         snapshots: [UUID: UsageSnapshot],
-        selected: SelectedWindow?,
-        now: Date
+        selected: UsageWindow?,
+        hadReading: Bool
     ) -> RiskLevel {
         let activeSnapshots = Provider.allCases
             .compactMap { activeProfile($0, profiles: profiles) }
@@ -233,26 +224,16 @@ public enum MenuBarSummaryProjector {
             return .depleted
         }
 
-        guard let selected else {
-            if !activeSnapshots.isEmpty,
-               activeSnapshots.allSatisfy({ $0.isStale(asOf: now) }) {
-                return .stale
-            }
-            return .unknown
-        }
-        if selected.snapshot.isStale(asOf: now) {
-            return .stale
-        }
+        guard let selected else { return hadReading && activeSnapshots.isEmpty ? .stale : .unknown }
         return min(
-            selected.window.riskLevel,
-            UsageThresholds.standard.riskLevel(usedPercent: selected.window.usedPercent)
+            selected.riskLevel,
+            UsageThresholds.standard.riskLevel(usedPercent: selected.usedPercent)
         )
     }
 
     private static func accessibilitySummary(
         profiles: [AccountProfile],
-        snapshots: [UUID: UsageSnapshot],
-        now: Date
+        snapshots: [UUID: UsageSnapshot]
     ) -> String {
         guard !profiles.isEmpty else {
             return "No accounts yet. Log into Claude Code or Codex in the terminal to register one."
@@ -286,11 +267,7 @@ public enum MenuBarSummaryProjector {
                 : windows.map {
                     "\($0.label) \(UsagePercent.left(usedPercent: $0.usedPercent)) percent left"
                 }.joined(separator: ", ")
-            var entry = "\(provider.displayName) active account \(profile.label): \(usage), \(mode)"
-            if snapshot.isStale(asOf: now) {
-                entry += ", last checked \(snapshot.lastRefreshed.formatted(.relative(presentation: .named)))"
-            }
-            return entry
+            return "\(provider.displayName) CLI default \(profile.label): \(usage), \(mode)"
         }.joined(separator: ". ")
     }
 }

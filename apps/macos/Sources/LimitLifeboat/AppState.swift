@@ -424,6 +424,8 @@ final class AppState: ObservableObject {
                 let seconds = self?.authObservationInteractive == true ? 5 : 30
                 try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
                 guard !Task.isCancelled else { return }
+                // Age out readings even if the user has paused refreshes.
+                self?.updateMenuBarSummary()
                 for provider in Provider.allCases {
                     await self?.reconcileStableExternalChange(provider: provider, origin: .polling)
                 }
@@ -7977,11 +7979,19 @@ final class AppState: ObservableObject {
 
     // MARK: - Menu bar summary
 
+    func currentMenuSnapshot(for profile: AccountProfile, now: Date) -> UsageSnapshot? {
+        guard !accountSessionEvaluation(for: profile, now: now).requiresLogin else { return nil }
+        return snapshots[profile.id]
+    }
+
     private func updateMenuBarSummary() {
-        menuBarSummary = MenuBarSummaryProjector.project(
-            profiles: profiles,
-            snapshots: snapshots
-        )
+        let now = Date()
+        var selected: [UUID: UsageSnapshot] = [:]
+        for profile in profiles where profile.isActiveCLI {
+            selected[profile.id] = currentMenuSnapshot(for: profile, now: now)
+        }
+        let summary = MenuBarSummaryProjector.project(profiles: profiles, snapshots: selected, now: now)
+        if summary != menuBarSummary { menuBarSummary = summary }
     }
 }
 

@@ -234,7 +234,7 @@ final class AccountRowPresentationTests: XCTestCase {
         XCTAssertEqual(inactiveIDs, activeIDs)
     }
 
-    func testExceptionalGaugeNotesRemainProfileSpecific() {
+    func testRolledOverWindowsCannotPresentQuotaOrMissingSessionAdvice() {
         let now = Date()
         let window = UsageSnapshotFactory.window(
             descriptor: UsageWindowDescriptor(id: "weekly-all", kind: .weekly, label: "Weekly"),
@@ -266,8 +266,9 @@ final class AccountRowPresentationTests: XCTestCase {
         }
 
         let active = presentation(isActiveCLI: true).gauges
-        XCTAssertTrue(active.needsSessionCaptureNote)
-        XCTAssertFalse(active.showsPreResetNote)
+        XCTAssertTrue(active.visible.isEmpty)
+        XCTAssertFalse(active.needsSessionCaptureNote)
+        XCTAssertTrue(active.showsPreResetNote)
 
         let inactive = presentation(isActiveCLI: false).gauges
         XCTAssertFalse(inactive.needsSessionCaptureNote)
@@ -540,6 +541,49 @@ final class AccountRowPresentationTests: XCTestCase {
         XCTAssertNil(presentation.refreshProblem)
     }
 
+    func testLoginRequiredHidesEvenFreshPercentagesWithoutHidingTheRepairAction() {
+        let now = Date()
+        for active in [true, false] {
+            let profile = AccountProfile(provider: .claude, label: "Default", isActiveCLI: active)
+            let snapshot = paceSnapshot(profile: profile, windows: [
+                UsageWindow(id: "session", kind: .session, label: "Session", usedPercent: 25,
+                            resetDate: now.addingTimeInterval(3600), riskLevel: .healthy)
+            ], lastRefreshed: now)
+            func row(_ refresh: AccountRefreshState, expiry: Date?) -> AccountRowPresentation {
+                AccountRowPresentation(profile: profile, snapshot: snapshot, hasStoredSnapshot: true,
+                                       refreshState: refresh, adviceReason: nil, loginExpiresAt: expiry, now: now)
+            }
+            for expired in [row(.ok, expiry: now), row(.needsLogin(reason: "Signed out"), expiry: nil)] {
+                XCTAssertFalse(expired.emphasizesDefault)
+                XCTAssertFalse(expired.showsPace)
+                XCTAssertTrue(expired.gauges.visible.isEmpty)
+                XCTAssertEqual(expired.refreshProblem?.action, active ? .login : .renew)
+            }
+            let warning = row(.ok, expiry: now.addingTimeInterval(3600))
+            XCTAssertEqual(warning.emphasizesDefault, active)
+            XCTAssertEqual(warning.gauges.visible.count, 1)
+        }
+    }
+
+    func testResetSessionLeavesCurrentWeeklyReadingVisibleOnBothSurfaces() {
+        let now = Date()
+        let profile = AccountProfile(provider: .claude, label: "Default", isActiveCLI: true)
+        let snapshot = paceSnapshot(profile: profile, windows: [
+            UsageWindow(id: "session", kind: .session, label: "Session", usedPercent: 100,
+                        resetDate: now, riskLevel: .depleted),
+            UsageWindow(id: "weekly", kind: .weekly, label: "Weekly", usedPercent: 25,
+                        resetDate: now.addingTimeInterval(3600), riskLevel: .healthy)
+        ], lastRefreshed: now)
+        let row = AccountRowPresentation(profile: profile, snapshot: snapshot, hasStoredSnapshot: true,
+                                         refreshState: .ok, adviceReason: nil, now: now)
+        XCTAssertEqual(row.gauges.visible.map(\.id), ["weekly"])
+        let summary = MenuBarSummaryProjector.project(profiles: [profile], snapshots: [profile.id: snapshot], now: now)
+        XCTAssertEqual(summary.compactValue, "75%")
+        XCTAssertEqual(summary.activeProviderLimits.first?.limits.map(\.label), ["W"])
+        XCTAssertFalse(summary.accessibilityText.contains("Session"))
+        XCTAssertEqual(snapshot.windows.count, 2)
+    }
+
     func testActiveStaleAccountSurfacesStaleness() {
         let now = Date()
         let profile = AccountProfile(provider: .claude, label: "Active", isActiveCLI: true)
@@ -560,7 +604,7 @@ final class AccountRowPresentationTests: XCTestCase {
         )
 
         XCTAssertEqual(presentation.riskLevel, .stale)
-        XCTAssertEqual(presentation.billingBadge?.text, "Sign in")
+        XCTAssertNil(presentation.billingBadge)
         XCTAssertTrue(presentation.footerNote?.text.hasPrefix("Last checked") == true)
     }
 
