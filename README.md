@@ -120,7 +120,9 @@ accounts, usage limits, and keeping work and personal accounts separate.
   Claude can [prefill the email for saved memberships](docs/cli.md#sign-in-for-local-files).
   You can [view another Mac’s usage through bb](docs/cli.md#view-usage-on-another-mac)
   or [continue a live Claude Code session](docs/cli.md#continue-a-live-claude-code-session)
-  without changing the local selection.
+  without changing the local selection. An optional
+  [standby terminal](docs/cli.md#reconnect-automatically-after-claude-exits)
+  can reopen the same conversation after Claude exits.
 - **Earned Codex resets stay explicit.** A reset badge appears only when the
   installed Codex app server exposes OpenAI's earned-reset capability. You can
   inspect backend-provided details and expirations, then confirm use of one

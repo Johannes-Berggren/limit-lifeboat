@@ -64,6 +64,7 @@ jobs:
           "$RUNNER_TEMP/lifeboat-login" </dev/null 2>"$RUNNER_TEMP/login-error" || result=$?
           test "$result" = 1
           grep -Fq 'interactive local terminal' "$RUNNER_TEMP/login-error"
+          /usr/bin/python3 -IB scripts/tests/test_claude_standby.py -v
       - name: Verify protected sample driver refuses unprovisioned access
         shell: bash
         run: |
