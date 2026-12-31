@@ -132,16 +132,18 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let accessibilityText = [summary.accessibilityText, usageNote, memoryNote]
             .compactMap { $0 }
             .joined(separator: ". ")
-        button.toolTip = "Limit Lifeboat\n\(accessibilityText)"
-        button.setAccessibilityLabel("Limit Lifeboat. \(accessibilityText)")
+        let variant = ApplicationVariant.current
+        button.toolTip = "\(variant.displayName)\n\(accessibilityText)"
+        button.setAccessibilityLabel("\(variant.displayName). \(accessibilityText)")
         button.contentTintColor = nil
-        button.imagePosition = compactMenuBarEnabled ? .imageOnly : .imageLeading
+        button.imagePosition = compactMenuBarEnabled && variant.menuBarTag == nil ? .imageOnly : .imageLeading
         // The tinted graph already carries the Memory Guard state.
         button.attributedTitle = MenuBarTitleFormatter.attributedTitle(
             summary: summary,
             memoryLevel: memoryLevel,
             showsMemoryTag: !showsGraph,
-            compactMenuBarEnabled: compactMenuBarEnabled
+            compactMenuBarEnabled: compactMenuBarEnabled,
+            buildTag: variant.menuBarTag
         )
     }
 }
@@ -163,18 +165,30 @@ enum MenuBarTitleFormatter {
     }
 
     /// Appends a colored "MEM" marker while Memory Guard is not OK, so the
-    /// warning outlives its notification.
+    /// warning outlives its notification. `buildTag` goes first and also shows
+    /// in the compact menu bar, where it is all that tells two copies apart.
     static func attributedTitle(
         summary: MenuBarSummary,
         memoryLevel: MemoryGuardLevel,
         showsMemoryTag: Bool = true,
-        compactMenuBarEnabled: Bool = false
+        compactMenuBarEnabled: Bool = false,
+        buildTag: String? = nil
     ) -> NSAttributedString {
+        let title = NSMutableAttributedString()
+        if let buildTag {
+            title.append(NSAttributedString(
+                string: compactMenuBarEnabled ? buildTag : "\(buildTag) ",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 9, weight: .bold),
+                    .foregroundColor: NSColor.systemPurple
+                ]
+            ))
+        }
         guard !compactMenuBarEnabled else {
-            return NSAttributedString()
+            return title
         }
 
-        let title = NSMutableAttributedString(attributedString: attributedTitle(summary: summary))
+        title.append(attributedTitle(summary: summary))
         guard showsMemoryTag, memoryLevel > .ok else {
             return title
         }

@@ -79,6 +79,19 @@ public enum ApplicationVariant: String, CaseIterable, Sendable {
         self == .distribution
     }
 
+    /// A Claude refresh token works once, and a development build saves copies
+    /// of the same logins as the installed app. Renewing one on its own could
+    /// log the installed app out, so it only does that when asked to.
+    public var renewsIdleClaudeLogins: Bool {
+        self == .distribution
+    }
+
+    /// Marks the menu bar item, which otherwise looks just like the installed
+    /// app's.
+    public var menuBarTag: String? {
+        self == .development ? "DEV" : nil
+    }
+
     public var allowsLegacyMigration: Bool {
         self == .distribution
     }

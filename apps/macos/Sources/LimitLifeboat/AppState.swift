@@ -159,7 +159,9 @@ final class AppState: ObservableObject {
     /// `refreshAll` only after the provider gate is released — an inline
     /// recovery would deadlock on the gate the poll itself holds.
     private var pendingScheduledClaudeRecoveries: [UUID] = []
-    private let scheduledRotationRecoveryPolicy = ScheduledRotationRecoveryPolicy()
+    private let scheduledRotationRecoveryPolicy = ScheduledRotationRecoveryPolicy(
+        renewsIdleLogins: ApplicationVariant.current.renewsIdleClaudeLogins
+    )
     /// When automatic recovery last renewed each idle Claude login. Persisted
     /// so the once-a-day limit survives a relaunch instead of renewing every
     /// idle account again at startup.

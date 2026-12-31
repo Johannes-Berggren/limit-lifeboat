@@ -122,7 +122,7 @@ struct MenuRootView: View {
 
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Limit Lifeboat")
+                    Text(ApplicationVariant.current.displayName)
                         .font(.system(size: 17, weight: .semibold))
                     Text("LLM usage · \(headerDetail(now: context.date))")
                         .font(.caption)

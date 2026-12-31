@@ -35,6 +35,24 @@ final class MenuBarTitleFormatterTests: XCTestCase {
         XCTAssertEqual(title.length, 0)
     }
 
+    func testBuildTagComesFirstAndSurvivesTheCompactMenuBar() {
+        let summary = makeSummary(groups: [], compactValue: "85%", riskLevel: .warning)
+
+        XCTAssertEqual(
+            MenuBarTitleFormatter.attributedTitle(summary: summary, memoryLevel: .ok, buildTag: "DEV").string,
+            "DEV LIMIT 85%"
+        )
+        XCTAssertEqual(
+            MenuBarTitleFormatter.attributedTitle(
+                summary: summary,
+                memoryLevel: .critical,
+                compactMenuBarEnabled: true,
+                buildTag: "DEV"
+            ).string,
+            "DEV"
+        )
+    }
+
     func testFormatsClaudeOnlyTitle() {
         let title = MenuBarTitleFormatter.attributedTitle(
             summary: makeSummary(

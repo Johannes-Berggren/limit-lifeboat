@@ -36,6 +36,16 @@ final class ApplicationVariantTests: XCTestCase {
         XCTAssertTrue(ApplicationVariant.distribution.repointsCommandLinkAtLaunch)
     }
 
+    func testOnlyTheInstalledAppRenewsIdleClaudeLogins() {
+        XCTAssertFalse(ApplicationVariant.development.renewsIdleClaudeLogins)
+        XCTAssertTrue(ApplicationVariant.distribution.renewsIdleClaudeLogins)
+    }
+
+    func testOnlyDevelopmentBuildsAreMarkedInTheMenuBar() {
+        XCTAssertEqual(ApplicationVariant.development.menuBarTag, "DEV")
+        XCTAssertNil(ApplicationVariant.distribution.menuBarTag)
+    }
+
     func testUnbundledProcessDefaultsToDevelopment() throws {
         XCTAssertEqual(
             try ApplicationVariant.resolve(declaredVariant: nil, bundleIdentifier: nil),

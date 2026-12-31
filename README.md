@@ -402,6 +402,8 @@ bundle ID, preferences, Application Support folder, and app-owned Keychain
 items are isolated from the installed release; updates and launch at login are
 disabled, and it leaves hooks and the `limit-lifeboat` link pointing at the installed app
 alone when it starts.
+It shows **DEV** in the menu bar, and it never renews an idle Claude login on its
+own: the installed app may hold the same login, and each renewal token works once.
 Claude Code's own config is still shared, so its settings toggles change the real
 files. Quit the copy in `apps/macos/dist` before rebuilding it.
 

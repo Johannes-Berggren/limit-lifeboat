@@ -33,6 +33,10 @@ public struct ScheduledRotationRecoveryPolicy: Sendable {
     /// rather than each time its access token lapses (about every 8 hours).
     public var minimumIdleRotationInterval: TimeInterval
 
+    /// False when another app may hold the same logins, as in a development
+    /// build. Only what the user asks for then spends a refresh token.
+    public var renewsIdleLogins: Bool
+
     /// What a scheduled cycle should do with one deferred account.
     public enum Decision: Equatable, Sendable {
         /// Queue the Retry workflow now.
@@ -47,11 +51,13 @@ public struct ScheduledRotationRecoveryPolicy: Sendable {
     public init(
         cooloff: TimeInterval = 30 * 60,
         maxConsecutiveFailures: Int = 3,
-        minimumIdleRotationInterval: TimeInterval = 24 * 60 * 60
+        minimumIdleRotationInterval: TimeInterval = 24 * 60 * 60,
+        renewsIdleLogins: Bool = true
     ) {
         self.cooloff = cooloff
         self.maxConsecutiveFailures = maxConsecutiveFailures
         self.minimumIdleRotationInterval = minimumIdleRotationInterval
+        self.renewsIdleLogins = renewsIdleLogins
     }
 
     /// Eligible errors are exactly the two deferrals the manual Retry path
@@ -87,6 +93,7 @@ public struct ScheduledRotationRecoveryPolicy: Sendable {
         default:
             return .skip
         }
+        if spendsRefreshToken, !renewsIdleLogins { return .skip }
         if let previous, previous.consecutiveFailures >= maxConsecutiveFailures {
             return .skip
         }
