@@ -1,7 +1,7 @@
 # `limit-lifeboat` command line and JSON schema
 
 `limit-lifeboat` ships inside the app (`Contents/Helpers`). Settings →
-Command Line & Status Line links it into `~/.local/bin`.
+Command Line → **Install the limit-lifeboat command** links it into `~/.local/bin`.
 
 | Command | Reads | Needs the app running |
 | --- | --- | --- |

@@ -142,10 +142,13 @@ accounts, usage limits, and keeping work and personal accounts separate.
   available. Limit Lifeboat installs an update only after you explicitly choose
   **Install and Relaunch**; automatic installation is disabled.
 
-Add, rename, or remove accounts from the popover. Settings cover refresh
-frequency, launch at login, automatic update checks, a compact icon-only menu
-bar, organization-name visibility, and notifications. Automatic reset use is
-configured separately on each Codex account's reset panel.
+Add, rename, or remove accounts from the popover. Open **Settings** to search
+for a control or pick a page in the sidebar. **General** includes refresh,
+launch at login and a menu bar preview. **Notifications** groups usage,
+memory and prompt cache alerts. **Updates & Data** includes update checks,
+CSV export and diagnostics. Find automatic account switching and session
+parking under **Switching**. Automatic reset use is configured separately
+on each Codex account's reset panel.
 Browser, Claude Desktop, ChatGPT Desktop, and CLI sessions are separate:
 switching affects only the corresponding CLI login unless you enable Pi follow mode.
 
@@ -175,8 +178,10 @@ First save the Codex account in Lifeboat so it can supply quota readings.
 1. On this Mac, run `pi auth login openai-codex` and sign in to that account.
 2. In **Settings → Pi · ChatGPT**, click **Save current Pi login**. Lifeboat
    matches both the workspace ID and email to exactly one saved Codex account.
-3. Repeat for each account before switching away from it. Choose **Use in Pi**
-   to change Pi alone, or use `limit-lifeboat switch-pi <account-id>`.
+3. When you see **You’re all set**, the login marked **Current** is the default
+   for new Pi sessions. Open **Add or update a Pi login** for another account
+   or to save a login again. Choose **Use in Pi** to change Pi alone, or use
+   `limit-lifeboat switch-pi <account-id>`.
 
 **Follow Codex switches in Pi** is off by default. When enabled, Lifeboat
 tries to move Pi after a successful manual or automatic Codex switch. Both
@@ -184,9 +189,10 @@ Pi logins must be saved. A failed Pi switch leaves the Codex switch in place.
 Existing sessions may keep their old login. Pi handles renewal on use and
 may ask you to sign in again.
 
-This supports the default `~/.pi/agent/auth.json` on this Mac. **Forget**
-removes the local Keychain copy and leaves Pi signed in. Forgetting the last
-copy stops monitoring. Removing the Codex profile also forgets its Pi copy.
+This supports the default `~/.pi/agent/auth.json` on this Mac. Choose
+**Forget login** from the account’s **…** menu to remove its local Keychain
+copy. Pi stays signed in. Forgetting the last copy stops monitoring.
+Removing the Codex profile also forgets its Pi copy.
 Signing out in Pi leaves the saved copies in Keychain and blocks switching
 until you sign back in to a linked account.
 
@@ -229,7 +235,7 @@ What changes:
 ## Command-line companion
 
 The app ships `limit-lifeboat`, a CLI that prints what the app last recorded
-and can ask the running app to refresh or switch. Turn on Settings → Command Line & Status Line → "Install the
+and can ask the running app to refresh or switch. Turn on Settings → Command Line → "Install the
 limit-lifeboat command" to link it into `~/.local/bin`; the link points into the
 app, so it updates with it. To build it yourself instead:
 

@@ -146,6 +146,38 @@ final class PiAccountsTests: XCTestCase {
     }
 
     @MainActor
+    func testSetupTracksCurrentPiLoginIndependentlyOfOtherProfiles() async throws {
+        let pi = PiAccounts(store: store, defaults: defaults)
+        XCTAssertEqual(pi.setupState, .needsCodex)
+        pi.updateProfiles(profiles)
+        XCTAssertEqual(pi.setupState, .needsLogin)
+        try write("first")
+        pi.refresh(save: true)
+        XCTAssertEqual(pi.setupState, .ready("first"))
+        try write("second")
+        pi.refresh()
+        XCTAssertEqual(pi.setupState, .attention(try XCTUnwrap(pi.message)))
+        pi.refresh(save: true)
+        XCTAssertEqual(pi.setupState, .ready("second"))
+        pi.use(profiles[0].id)
+        XCTAssertEqual(pi.setupState, .ready("first"))
+        try pi.forget(profiles[0].id)
+        XCTAssertEqual(pi.setupState, .needsLogin)
+        XCTAssertEqual(pi.saved.map(\.label), ["second"])
+    }
+
+    @MainActor
+    func testFailedSwitchDoesNotShowSetupCompleteForOldAccount() async throws {
+        let pi = PiAccounts(store: store, defaults: defaults)
+        pi.updateProfiles(profiles)
+        try write("first")
+        pi.refresh(save: true)
+        XCTAssertNil(pi.use(profiles[1].id))
+        XCTAssertEqual(pi.status?.activeAccountId, profiles[0].id)
+        XCTAssertEqual(pi.setupState, .attention(PiLoginStore.Failure.notLinked.localizedDescription))
+    }
+
+    @MainActor
     func testRelaunchObservesPiSignOutAndStopsAfterForget() async throws {
         try write("first")
         let initial = PiAccounts(store: store, defaults: defaults)
@@ -161,6 +193,7 @@ final class PiAccountsTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertNil(pi.status?.activeAccountId)
+        XCTAssertEqual(pi.setupState, .attention(PiLoginStore.Failure.unavailable.localizedDescription))
         XCTAssertTrue(vault.records.keys.contains(profiles[0].id))
         try pi.forget(profiles[0].id)
         let unlinked = PiAccounts(store: store, defaults: defaults)
