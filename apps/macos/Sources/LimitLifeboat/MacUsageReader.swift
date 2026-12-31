@@ -92,6 +92,58 @@ struct UsageMac: Decodable, Identifiable, Hashable {
     }
 }
 
+/// A shortcut identifies one existing bb terminal. A replacement shell in
+/// the same thread is a different session and must be linked separately.
+struct MacSessionLink: Codable, Equatable {
+    let id: String
+    let hostId: String
+    let threadId: String
+    let createdAt: Int64
+
+    var reference: String { "@thread:" + threadId }
+
+    static func validID(_ value: String, prefix: String) -> Bool {
+        let suffix = value.dropFirst(prefix.count)
+        return value.hasPrefix(prefix) && (1...64).contains(suffix.count)
+            && suffix.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) }
+    }
+
+    struct Terminal: Decodable {
+        let link: MacSessionLink
+        let title: String
+        let status: String
+
+        private enum CodingKeys: CodingKey { case title, status }
+
+        init(from decoder: Decoder) throws {
+            link = try MacSessionLink(from: decoder)
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            let name = try values.decode(String.self, forKey: .title)
+            let excluded = CharacterSet.controlCharacters.union(.newlines)
+            let clean = String(name.unicodeScalars.prefix(100).filter { !excluded.contains($0) })
+                .trimmingCharacters(in: .whitespaces)
+            title = clean.isEmpty ? link.id : clean
+            status = try values.decode(String.self, forKey: .status)
+        }
+    }
+
+    /// Only the four fields above are saved, never a title or a transcript.
+    static func saved(for host: String, in defaults: UserDefaults = .standard) -> Self? {
+        guard let data = defaults.data(forKey: "bbTerminal.\(host)"),
+              let saved = try? JSONDecoder().decode(Self.self, from: data),
+              saved.hostId == host else { return nil }
+        return saved
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: "bbTerminal.\(hostId)")
+    }
+
+    static func forget(host: String, in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "bbTerminal.\(host)")
+    }
+}
+
 /// Only started on explicit request. Executables and arguments are separate:
 /// no machine name, workspace path or report text is evaluated by a shell.
 struct MacUsageReader: Sendable {
@@ -115,6 +167,30 @@ struct MacUsageReader: Sendable {
     func report(for machine: UsageMac) async throws -> MacUsageReport {
         let data = try await run(["lifeboat", "status", "--host", machine.id, "--json"])
         return try MacUsageReport.decode(data, for: machine, now: Date())
+    }
+
+    func terminal(id: String, on host: String, matching saved: MacSessionLink? = nil) async throws -> MacSessionLink.Terminal {
+        guard MacSessionLink.validID(id, prefix: "term_"),
+              MacSessionLink.validID(host, prefix: "host_") else { throw Failure.invalidReport }
+        let data = try await run(["terminal", "show", id, "--json"])
+        let terminal = try JSONDecoder().decode(MacSessionLink.Terminal.self, from: data)
+        guard terminal.status == "running", terminal.link.id == id, terminal.link.hostId == host,
+              MacSessionLink.validID(terminal.link.threadId, prefix: "thr_"),
+              terminal.link.createdAt > 0, saved == nil || saved == terminal.link else {
+            throw Failure.invalidReport
+        }
+        return terminal
+    }
+
+    /// bb opens a thread on connected clients. Never attach, send terminal
+    /// input, read scrollback or spawn a new session on the user's behalf.
+    func openThread(for link: MacSessionLink) async throws {
+        struct Receipt: Decodable { let threadId: String; let delivered: Int }
+        _ = try await terminal(id: link.id, on: link.hostId, matching: link)
+        try Task.checkCancellation()
+        let data = try await run(["thread", "open", link.threadId, "--json"])
+        let receipt = try JSONDecoder().decode(Receipt.self, from: data)
+        guard receipt.threadId == link.threadId, receipt.delivered > 0 else { throw Failure.unavailable }
     }
 
     private func run(_ arguments: [String]) async throws -> Data {

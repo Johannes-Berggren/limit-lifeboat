@@ -25,9 +25,18 @@ final class MacUsageMain: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        guard (arguments.isEmpty || arguments.count == 1 ||
+               (arguments.count == 3 && arguments[1] == "--session"
+                && MacSessionLink.validID(arguments[2], prefix: "term_"))),
+              arguments.first.map({ MacSessionLink.validID($0, prefix: "host_") }) ?? true else {
+            FileHandle.standardError.write(Data("Usage: lifeboat-macs [host_ID [--session term_ID]]\n".utf8))
+            exit(2)
+        }
         MacUsageWindow.shared.show(
             reader: MacUsageReader(executable: cli),
-            initialHost: CommandLine.arguments.dropFirst().first
+            initialHost: arguments.first,
+            initialTerminal: arguments.count == 3 ? arguments[2] : nil
         )
     }
 

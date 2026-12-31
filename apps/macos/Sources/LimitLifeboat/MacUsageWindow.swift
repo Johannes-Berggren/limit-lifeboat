@@ -8,9 +8,9 @@ final class MacUsageWindow: NSObject, NSWindowDelegate {
     static let shared = MacUsageWindow()
     private var window: NSWindow?
 
-    func show(reader: MacUsageReader, initialHost: String? = nil) {
+    func show(reader: MacUsageReader, initialHost: String? = nil, initialTerminal: String? = nil) {
         if window == nil {
-            let content = MacUsageView(reader: reader, initialHost: initialHost)
+            let content = MacUsageView(reader: reader, initialHost: initialHost, initialTerminal: initialTerminal)
             let panel = NSWindow(contentViewController: NSHostingController(rootView: content))
             panel.title = "Limit Lifeboat — Mac usage"
             panel.setContentSize(NSSize(width: 660, height: 690))
@@ -33,6 +33,7 @@ final class MacUsageWindow: NSObject, NSWindowDelegate {
 private struct MacUsageView: View {
     let reader: MacUsageReader
     let initialHost: String?
+    let initialTerminal: String?
     @StateObject private var picker = MacPicker()
 
     private final class MacPicker: ObservableObject {
@@ -41,6 +42,7 @@ private struct MacUsageView: View {
         @Published var reload = 0
         @Published var loading = true
         @Published var failed = false
+        var usedInitialTerminal = false
     }
 
     var body: some View {
@@ -56,7 +58,7 @@ private struct MacUsageView: View {
                 .labelsHidden()
                 .disabled(picker.machines.isEmpty || picker.loading)
                 Spacer()
-                Label("Read only", systemImage: "eye").foregroundStyle(.secondary).fixedSize()
+                Label("Read-only usage", systemImage: "eye").foregroundStyle(.secondary).fixedSize()
                 Button { picker.reload += 1 } label: { Image(systemName: "arrow.clockwise") }
                     .help("Check bb and reread saved usage").disabled(picker.loading)
                     .keyboardShortcut("r", modifiers: .command)
@@ -70,7 +72,15 @@ private struct MacUsageView: View {
                     ContentUnavailableView("Can’t reach bb", systemImage: "wifi.slash",
                         description: Text("Check that the bb CLI is connected and try again. For a remote bb server, open Mac usage from its terminal."))
                 } else if let mac = picker.machines.first(where: { $0.id == picker.selectedID }) {
-                    MacReportView(reader: reader, machine: mac).id(mac.id).id(picker.reload)
+                    VStack(spacing: 0) {
+                        MacSessionShortcut(reader: reader, host: mac.id,
+                            initialTerminal: mac.id == initialHost && !picker.usedInitialTerminal ? initialTerminal : nil)
+                            .onAppear { if mac.id == initialHost { picker.usedInitialTerminal = true } }
+                        Divider()
+                        MacReportView(reader: reader, machine: mac)
+                    }
+                    .id(mac.id)
+                    .id(picker.reload)
                 } else {
                     ContentUnavailableView("Choose a Mac", systemImage: "laptopcomputer",
                         description: Text("Select a Mac connected to bb with Limit Lifeboat installed."))
@@ -99,6 +109,113 @@ private struct MacUsageView: View {
             }
             picker.loading = false
         }
+    }
+}
+
+/// The shortcut is independent of the usage report. An expired local login
+/// or missing usage plugin doesn't stop bb from opening a running session.
+private struct MacSessionShortcut: View {
+    let reader: MacUsageReader
+    let host: String
+    let initialTerminal: String?
+    @StateObject private var state = ShortcutState()
+
+    private final class ShortcutState: ObservableObject {
+        @Published var terminal: MacSessionLink.Terminal?
+        @Published var editing = false
+        @Published var input = ""
+        @Published var message = ""
+        @Published var busy = false
+        var operation: Task<Void, Never>?
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let terminal = state.terminal {
+                HStack {
+                    Label { Text(verbatim: terminal.title).font(.headline).lineLimit(1) } icon: {
+                        Image(systemName: "terminal").foregroundStyle(.blue)
+                    }
+                    Spacer()
+                    Button("Open thread") {
+                        state.operation = Task {
+                            state.busy = true
+                            defer { state.busy = false }
+                            do {
+                                try await reader.openThread(for: terminal.link)
+                                state.message = "In bb, press ⌘⇧Enter and select the terminal above."
+                            } catch {
+                                state.message = "Couldn’t open the thread. Press ⌘R to check the terminal again."
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Copy reference") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(terminal.link.reference, forType: .string)
+                        state.message = "Copied \(terminal.link.reference)"
+                    }
+                    Button("Unlink") { unlink() }
+                }
+                Text("Opens the thread in connected bb windows. Press ⌘⇧Enter there and choose this terminal.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if state.editing {
+                HStack {
+                    TextField("bb terminal ID (term_…)", text: $state.input)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Link terminal") {
+                        state.operation = Task { await check(id: state.input, saved: nil) }
+                    }
+                    .disabled(state.input.isEmpty)
+                    Button("Cancel") { state.editing = false; state.message = "" }
+                }
+                Text("Find the ID in bb with  bb terminal list --thread <thread-id> --json")
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            } else if state.busy {
+                ProgressView("Checking bb terminal…").controlSize(.small)
+            } else {
+                HStack {
+                    Button("Link a running bb terminal…") { state.editing = true; state.message = "" }
+                    Spacer()
+                    if !state.message.isEmpty { Button("Unlink") { unlink() } }
+                }
+            }
+            if !state.message.isEmpty {
+                Text(state.message).font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .disabled(state.busy)
+        .task {
+            let saved = MacSessionLink.saved(for: host)
+            guard let id = initialTerminal ?? saved?.id else { return }
+            await check(id: id, saved: saved?.id == id ? saved : nil)
+        }
+        .onDisappear { state.operation?.cancel() }
+    }
+
+    private func check(id: String, saved: MacSessionLink?) async {
+        state.busy = true
+        defer { state.busy = false }
+        do {
+            let terminal = try await reader.terminal(id: id.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                     on: host, matching: saved)
+            guard !Task.isCancelled else { return }
+            terminal.link.save()
+            state.terminal = terminal
+            state.editing = false
+            state.message = ""
+        } catch {
+            state.message = "Can’t verify a running thread terminal on this Mac. Check the ID or retry with ⌘R."
+        }
+    }
+
+    private func unlink() {
+        MacSessionLink.forget(host: host)
+        state.terminal = nil
+        state.message = ""
+        state.input = ""
     }
 }
 
