@@ -171,16 +171,46 @@ Two memberships with the same address stay separate.
 This can change the focused thread in **all connected bb windows**. Use
 **Copy reference** if you prefer to navigate yourself. You still select
 the terminal in bb. The shortcut never sends keystrokes, reads terminal
-output or starts another process in that thread. It stores only the Mac,
-thread and terminal IDs and start time in local preferences. **Unlink**
-removes the shortcut and leaves the terminal running. If the session ends,
-link a new terminal explicitly.
+output or starts a process in that thread. Local preferences contain only
+the Mac, thread, terminal and (for a pair) environment IDs and terminal
+start times. **Unlink** removes the local shortcut and leaves the terminals
+running. Without a standby, link a new terminal explicitly after an exit.
 
 You can also use Anthropic’s
 [Remote Control](https://code.claude.com/docs/en/remote-control) with the
 same account and organization. For projects running locally, use Claude’s
 [own sign-in for each account](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
 The viewer never transfers [Claude session credentials](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
+
+### Reconnect automatically after Claude exits
+
+The optional [standby helper](../apps/macos/scripts/claude_standby.py) runs
+on the project Mac. It needs bb, the macOS Command Line Tools and a Claude
+Code CLI with `agents --json` and [resume by session ID](https://code.claude.com/docs/en/cli-reference).
+
+1. Start a named, interactive Claude session in a bb thread terminal.
+   For example, use `claude --name "Project notes"`. Pick a unique name.
+2. In a **second terminal in the same bb thread and directory**, run
+   `/path/to/claude_standby.py --after <original-terminal-id> --name "Project notes"`.
+   Wait for **Standby ready**. Keep using the first terminal.
+3. While both terminals are running, link their IDs in **Mac usage** on each
+   viewing Mac. Unlink an existing single shortcut first, or run
+   `lifeboat-macs <host-id> --session <original-id> --standby <standby-id>`
+   in a connected bb terminal. The viewer checks the pair every 15 seconds
+   and immediately before **Open thread**.
+
+When the original process and terminal end, the helper checks for competing
+sessions and reopens the same conversation in its own terminal. Select that
+terminal in bb with **⌘⇧Enter**. A never-saved session reopens as an empty
+prompt with the same ID. If previously detected history disappears, the helper
+stops. It never reads message text, selects the most recent chat, approves
+permissions or submits a prompt. Claude uses the host’s current local login.
+
+This is a foreground terminal, with no login item. Keep the project Mac
+online. Closing the standby terminal or restarting the host stops automatic
+reconnection. Press **Ctrl-C** while waiting or during the five-second
+countdown after a later exit to stop. A rapid exit within 30 seconds of
+relaunch stops retries. To set up another standby, repeat the steps above.
 
 ### Sign in for local files
 

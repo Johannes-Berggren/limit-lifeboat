@@ -8,9 +8,11 @@ final class MacUsageWindow: NSObject, NSWindowDelegate {
     static let shared = MacUsageWindow()
     private var window: NSWindow?
 
-    func show(reader: MacUsageReader, initialHost: String? = nil, initialTerminal: String? = nil) {
+    func show(reader: MacUsageReader, initialHost: String? = nil, initialTerminal: String? = nil,
+              initialStandby: String? = nil) {
         if window == nil {
-            let content = MacUsageView(reader: reader, initialHost: initialHost, initialTerminal: initialTerminal)
+            let content = MacUsageView(reader: reader, initialHost: initialHost,
+                                       initialTerminal: initialTerminal, initialStandby: initialStandby)
             let panel = NSWindow(contentViewController: NSHostingController(rootView: content))
             panel.title = "Limit Lifeboat — Mac usage"
             panel.setContentSize(NSSize(width: 660, height: 690))
@@ -34,6 +36,7 @@ private struct MacUsageView: View {
     let reader: MacUsageReader
     let initialHost: String?
     let initialTerminal: String?
+    let initialStandby: String?
     @StateObject private var picker = MacPicker()
 
     private final class MacPicker: ObservableObject {
@@ -73,8 +76,9 @@ private struct MacUsageView: View {
                         description: Text("Check that the bb CLI is connected and try again. For a remote bb server, open Mac usage from its terminal."))
                 } else if let mac = picker.machines.first(where: { $0.id == picker.selectedID }) {
                     VStack(spacing: 0) {
-                        MacSessionShortcut(reader: reader, host: mac.id,
-                            initialTerminal: mac.id == initialHost && !picker.usedInitialTerminal ? initialTerminal : nil)
+                        let initial = mac.id == initialHost && !picker.usedInitialTerminal
+                        MacSessionShortcut(reader: reader, host: mac.id, initialTerminal: initial ? initialTerminal : nil,
+                                           initialStandby: initial ? initialStandby : nil)
                             .onAppear { if mac.id == initialHost { picker.usedInitialTerminal = true } }
                         Divider()
                         MacReportView(reader: reader, machine: mac)
@@ -118,10 +122,14 @@ private struct MacSessionShortcut: View {
     let reader: MacUsageReader
     let host: String
     let initialTerminal: String?
+    let initialStandby: String?
     @StateObject private var state = ShortcutState()
 
     private final class ShortcutState: ObservableObject {
         @Published var terminal: MacSessionLink.Terminal?
+        @Published var pair: MacSessionPair?
+        @Published var standbyRunning = false
+        @Published var standbyInput = ""
         @Published var editing = false
         @Published var input = ""
         @Published var message = ""
@@ -142,7 +150,15 @@ private struct MacSessionShortcut: View {
                             state.busy = true
                             defer { state.busy = false }
                             do {
-                                try await reader.openThread(for: terminal.link)
+                                if let pair = state.pair {
+                                    let latest = try await reader.selection(for: pair)
+                                    try Task.checkCancellation()
+                                    state.terminal = latest.terminal
+                                    state.standbyRunning = latest.standbyRunning
+                                    try await reader.openThread(for: latest.terminal.link)
+                                } else {
+                                    try await reader.openThread(for: terminal.link)
+                                }
                                 state.message = "In bb, press ⌘⇧Enter and select the terminal above."
                             } catch {
                                 state.message = "Couldn’t open the thread. Press ⌘R to check the terminal again."
@@ -157,20 +173,39 @@ private struct MacSessionShortcut: View {
                     }
                     Button("Unlink") { unlink() }
                 }
+                if let pair = state.pair {
+                    if !state.standbyRunning {
+                        Label("Standby unavailable. The original terminal is still running.", systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.orange).font(.callout)
+                    } else {
+                        Label(terminal.link == pair.standby ? "Using the standby terminal" : "Standby linked",
+                              systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).font(.callout)
+                    }
+                }
                 Text("Opens the thread in connected bb windows. Press ⌘⇧Enter there and choose this terminal.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if state.editing {
                 HStack {
-                    TextField("bb terminal ID (term_…)", text: $state.input)
-                        .textFieldStyle(.roundedBorder)
+                    VStack {
+                        TextField("bb terminal ID (term_…)", text: $state.input)
+                        TextField("Standby ID (optional)", text: $state.standbyInput)
+                    }.textFieldStyle(.roundedBorder)
                     Button("Link terminal") {
-                        state.operation = Task { await check(id: state.input, saved: nil) }
+                        state.operation = Task {
+                            await check(id: state.input, standby: state.standbyInput, saved: nil)
+                        }
                     }
                     .disabled(state.input.isEmpty)
                     Button("Cancel") { state.editing = false; state.message = "" }
                 }
-                Text("Find the ID in bb with  bb terminal list --thread <thread-id> --json")
+                Text("Find IDs with bb terminal list --thread <thread-id> --json. Use a running Claude standby in the same project.")
                     .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            } else if state.pair != nil {
+                HStack {
+                    Label("Waiting for the linked terminals in bb…", systemImage: "clock")
+                    Spacer()
+                    Button("Unlink") { unlink() }
+                }
             } else if state.busy {
                 ProgressView("Checking bb terminal…").controlSize(.small)
             } else {
@@ -190,19 +225,45 @@ private struct MacSessionShortcut: View {
         .task {
             let saved = MacSessionLink.saved(for: host)
             guard let id = initialTerminal ?? saved?.id else { return }
-            await check(id: id, saved: saved?.id == id ? saved : nil)
+            if let saved, saved.id == id, let pair = MacSessionPair.saved(for: saved),
+               initialStandby == nil || initialStandby == pair.standby.id {
+                state.pair = pair
+            } else {
+                await check(id: id, standby: initialStandby, saved: saved?.id == id ? saved : nil)
+            }
+        }
+        .task(id: state.pair) {
+            guard let pair = state.pair else { return }
+            while !Task.isCancelled {
+                let result = try? await reader.selection(for: pair)
+                guard !Task.isCancelled, state.pair == pair else { return }
+                if !state.busy {
+                    state.terminal = result?.terminal
+                    state.standbyRunning = result?.standbyRunning ?? false
+                }
+                try? await Task.sleep(for: .seconds(15))
+            }
         }
         .onDisappear { state.operation?.cancel() }
     }
 
-    private func check(id: String, saved: MacSessionLink?) async {
+    private func check(id: String, standby: String?, saved: MacSessionLink?) async {
         state.busy = true
         defer { state.busy = false }
         do {
             let terminal = try await reader.terminal(id: id.trimmingCharacters(in: .whitespacesAndNewlines),
                                                      on: host, matching: saved)
-            guard !Task.isCancelled else { return }
-            terminal.link.save()
+            if let id = standby?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                let second = try await reader.terminal(id: id, on: host)
+                let pair = try MacSessionPair(primary: terminal, standby: second)
+                try Task.checkCancellation()
+                pair.save()
+                state.pair = pair
+                state.standbyRunning = true
+            } else {
+                try Task.checkCancellation()
+                terminal.link.save()
+            }
             state.terminal = terminal
             state.editing = false
             state.message = ""
@@ -213,6 +274,8 @@ private struct MacSessionShortcut: View {
 
     private func unlink() {
         MacSessionLink.forget(host: host)
+        state.pair = nil
+        state.standbyInput = ""
         state.terminal = nil
         state.message = ""
         state.input = ""

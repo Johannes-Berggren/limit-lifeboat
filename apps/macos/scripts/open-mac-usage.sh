@@ -1,5 +1,5 @@
 #!/bin/bash
-# From a connected bb terminal on the display Mac: [host_ID [--session term_ID]]
+# From a connected bb terminal on the display Mac: [host_ID [--session term_ID [--standby term_ID]]]
 set -euo pipefail
 cd "$(dirname "$0")"
 type -P bb >/dev/null || { echo "Run this in a connected bb terminal." >&2; exit 1; }

@@ -112,8 +112,10 @@ struct MacSessionLink: Codable, Equatable {
         let link: MacSessionLink
         let title: String
         let status: String
+        let environmentId: String?
+        let initialCwd: String?
 
-        private enum CodingKeys: CodingKey { case title, status }
+        private enum CodingKeys: CodingKey { case title, status, environmentId, initialCwd }
 
         init(from decoder: Decoder) throws {
             link = try MacSessionLink(from: decoder)
@@ -124,6 +126,8 @@ struct MacSessionLink: Codable, Equatable {
                 .trimmingCharacters(in: .whitespaces)
             title = clean.isEmpty ? link.id : clean
             status = try values.decode(String.self, forKey: .status)
+            environmentId = try values.decodeIfPresent(String.self, forKey: .environmentId)
+            initialCwd = try values.decodeIfPresent(String.self, forKey: .initialCwd)
         }
     }
 
@@ -137,10 +141,73 @@ struct MacSessionLink: Codable, Equatable {
 
     func save(in defaults: UserDefaults = .standard) {
         defaults.set(try? JSONEncoder().encode(self), forKey: "bbTerminal.\(hostId)")
+        defaults.removeObject(forKey: "bbStandby.\(hostId)")
     }
 
     static func forget(host: String, in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: "bbTerminal.\(host)")
+        defaults.removeObject(forKey: "bbStandby.\(host)")
+    }
+}
+
+/// Both terminals must be pinned while running. Never infer a successor from
+/// the latest session, title, or an error looking up the original terminal.
+struct MacSessionPair: Codable, Equatable {
+    typealias Terminal = MacSessionLink.Terminal
+    let primary: MacSessionLink
+    let standby: MacSessionLink
+    let environmentId: String
+
+    init(primary first: Terminal, standby second: Terminal) throws {
+        guard first.status == "running", second.status == "running",
+              let environment = first.environmentId, MacSessionLink.validID(environment, prefix: "env_"),
+              second.environmentId == environment,
+              let path = first.initialCwd, path.hasPrefix("/"), path == second.initialCwd,
+              first.link.hostId == second.link.hostId, first.link.threadId == second.link.threadId,
+              first.link.id != second.link.id else { throw MacUsageReader.Failure.invalidReport }
+        primary = first.link
+        standby = second.link
+        environmentId = environment
+    }
+
+    struct Selection {
+        let terminal: Terminal
+        let standbyRunning: Bool
+    }
+
+    /// bb omits closed terminals from a thread listing. A successful listing
+    /// with a verified peer is required before moving to that peer.
+    func select(from terminals: [Terminal]) throws -> Selection {
+        func active(_ link: MacSessionLink) throws -> Terminal? {
+            let matches = terminals.filter { $0.link.id == link.id }
+            guard let result = matches.first else { return nil }
+            guard matches.count == 1, result.link == link, result.environmentId == environmentId else {
+                throw MacUsageReader.Failure.invalidReport
+            }
+            switch result.status {
+            case "running": return result
+            case "exited": return nil
+            default: throw MacUsageReader.Failure.unavailable
+            }
+        }
+        let first = try active(primary)
+        let second = try active(standby)
+        guard let terminal = first ?? second else { throw MacUsageReader.Failure.unavailable }
+        return Selection(terminal: terminal, standbyRunning: second != nil)
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        primary.save(in: defaults)
+        defaults.set(try? JSONEncoder().encode(self), forKey: "bbStandby.\(primary.hostId)")
+    }
+
+    static func saved(for primary: MacSessionLink, in defaults: UserDefaults = .standard) -> Self? {
+        guard let data = defaults.data(forKey: "bbStandby.\(primary.hostId)"),
+              let pair = try? JSONDecoder().decode(Self.self, from: data), pair.primary == primary,
+              pair.standby.hostId == primary.hostId, pair.standby.threadId == primary.threadId,
+              pair.standby.id != primary.id, MacSessionLink.validID(pair.standby.id, prefix: "term_"),
+              MacSessionLink.validID(pair.environmentId, prefix: "env_") else { return nil }
+        return pair
     }
 }
 
@@ -180,6 +247,13 @@ struct MacUsageReader: Sendable {
             throw Failure.invalidReport
         }
         return terminal
+    }
+
+    func selection(for pair: MacSessionPair) async throws -> MacSessionPair.Selection {
+        struct Listing: Decodable { let sessions: [MacSessionLink.Terminal] }
+        guard MacSessionLink.validID(pair.primary.threadId, prefix: "thr_") else { throw Failure.invalidReport }
+        let data = try await run(["terminal", "list", "--thread", pair.primary.threadId, "--json"])
+        return try pair.select(from: JSONDecoder().decode(Listing.self, from: data).sessions)
     }
 
     /// bb opens a thread on connected clients. Never attach, send terminal
