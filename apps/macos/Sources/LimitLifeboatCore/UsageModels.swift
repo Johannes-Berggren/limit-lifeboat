@@ -249,6 +249,25 @@ public struct UsageSnapshot: Codable, Equatable, Sendable {
         }
     }
 
+    /// Current menu values only. Do not change the stored reading, which
+    /// history, switch decisions and reset estimates still need. In particular
+    /// a rolled-over session must not hide a still-current weekly window.
+    public func currentMenuReading(asOf now: Date) -> UsageSnapshot? {
+        guard !isStale(asOf: now), riskLevel != .stale else { return nil }
+        let windows = orderedDisplayWindows
+        let current = windows.filter { ($0.resetDate ?? .distantFuture) > now }
+        guard current.count != windows.count else { return self }
+        // An empty windows array would synthesize a gauge from the old scalar.
+        guard let peak = current.max(by: { $0.usedPercent < $1.usedPercent }) else { return nil }
+        var copy = self
+        copy.windows = current
+        copy.riskLevel = peak.riskLevel
+        copy.includedRemaining = 100 - peak.usedPercent
+        copy.includedLimit = 100
+        copy.resetDate = peak.resetDate
+        return copy
+    }
+
     /// The first window of the given kind, in display order.
     public func window(ofKind kind: UsageWindowKind) -> UsageWindow? {
         orderedDisplayWindows.first { $0.kind == kind }

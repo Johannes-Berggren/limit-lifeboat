@@ -72,10 +72,8 @@ public struct AccountGaugeGroups: Equatable, Sendable {
     /// Every limit available to the card in stable display order.
     public var visible: [UsageWindow]
     public var needsSessionCaptureNote: Bool
-    /// True when the visible gauges are the last reading from *before* an
-    /// inactive account's windows all rolled over, so the SwiftUI layer can
-    /// flag the numbers as pre-reset instead of letting stale bars contradict
-    /// the green "quota restored" footer note.
+    /// All recorded windows have rolled over. Only show the time of
+    /// the earlier reading, never its percentages.
     public var showsPreResetNote: Bool
 
     public init(
@@ -110,6 +108,7 @@ public struct PaceForecast: Equatable, Sendable {
 /// types, allowing status/billing/switch behavior to be unit tested in Core.
 public struct AccountRowPresentation: Equatable, Sendable {
     public var identityText: String
+    public var emphasizesDefault: Bool
     public var riskLevel: RiskLevel
     /// Ordered session/refresh messages. Access and login health lead; one
     /// compatible Retry/repair message may follow an expiry warning.
@@ -149,7 +148,6 @@ public struct AccountRowPresentation: Equatable, Sendable {
         now: Date = Date()
     ) {
         self.identityText = Self.identityText(profile, showOrganizationName: showOrganizationName)
-        self.riskLevel = snapshot?.riskLevel ?? .unknown
         self.renewalActivatesAccount = profile.isActiveCLI
         let session = AccountSessionPolicy.evaluate(
             provider: profile.provider,
@@ -163,6 +161,9 @@ public struct AccountRowPresentation: Equatable, Sendable {
             lastSuccessfulRefresh: snapshot?.lastRefreshed,
             now: now
         )
+        let current = session.requiresLogin ? nil : snapshot?.currentMenuReading(asOf: now)
+        self.emphasizesDefault = profile.isActiveCLI && current != nil
+        self.riskLevel = current?.riskLevel ?? (snapshot == nil ? .unknown : .stale)
         self.rowMessages = session.rowMessages
         self.manualSwitchEligibility = session.manualSwitchEligibility
         self.automaticSwitchEligibility = session.automaticSwitchEligibility
@@ -172,12 +173,11 @@ public struct AccountRowPresentation: Equatable, Sendable {
             hasStoredSnapshot: hasStoredSnapshot,
             now: now
         )
-        self.billingBadge = Self.billingBadge(snapshot?.billingUsageMode, spend: snapshot?.payAsYouGoSpend)
-        self.gauges = Self.gaugeGroups(profile: profile, snapshot: snapshot, now: now)
-        self.showsPace = snapshot.map { !$0.isStale(asOf: now) } == true
-            && !self.gauges.showsPreResetNote
+        self.billingBadge = Self.billingBadge(current?.billingUsageMode, spend: current?.payAsYouGoSpend)
+        self.gauges = Self.gaugeGroups(profile: profile, current: current, original: snapshot, now: now)
+        self.showsPace = current != nil
         self.paceForecast = Self.paceForecast(
-            snapshot: snapshot,
+            snapshot: current,
             gauges: self.gauges,
             estimates: estimates,
             now: now
@@ -228,7 +228,7 @@ public struct AccountRowPresentation: Equatable, Sendable {
                 text = "Log in via the terminal to link this account"
             } else {
                 text = profile.isActiveCLI
-                    ? "Active — usage appears on the next refresh"
+                    ? "CLI default — usage appears on the next refresh"
                     : "Credentials saved — usage appears on the next refresh"
             }
             return AccountRowMessage(text: text, icon: "person.crop.circle.badge.questionmark", tone: .secondary)
@@ -291,15 +291,15 @@ public struct AccountRowPresentation: Equatable, Sendable {
         }
     }
 
-    private static func gaugeGroups(profile: AccountProfile, snapshot: UsageSnapshot?, now: Date) -> AccountGaugeGroups {
-        let ordered = snapshot?.orderedDisplayWindows ?? []
+    private static func gaugeGroups(
+        profile: AccountProfile, current: UsageSnapshot?, original: UsageSnapshot?, now: Date
+    ) -> AccountGaugeGroups {
+        let ordered = current?.orderedDisplayWindows ?? []
         let needsSession = profile.isActiveCLI
             && profile.provider == .claude
             && !ordered.isEmpty
-            && !ordered.contains(where: { $0.kind == .session })
-        let showsPreReset = !profile.isActiveCLI
-            && !ordered.isEmpty
-            && snapshot?.allWindowsResetElapsed(asOf: now) == true
+            && original?.window(ofKind: .session) == nil
+        let showsPreReset = original?.allWindowsResetElapsed(asOf: now) == true
         return AccountGaugeGroups(
             visible: ordered,
             needsSessionCaptureNote: needsSession,

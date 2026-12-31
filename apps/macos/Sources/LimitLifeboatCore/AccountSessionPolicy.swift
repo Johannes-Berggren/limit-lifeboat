@@ -51,15 +51,20 @@ public struct AccountSessionEvaluation: Equatable, Sendable {
     /// two so a renewal warning can coexist with one compatible repair action
     /// without turning an account card into an error log.
     public var rowMessages: [AccountRowMessage]
+    /// Applies to both Log In and in-place Renew. A warning about an
+    /// upcoming expiry alone does not invalidate the current reading.
+    public var requiresLogin: Bool
 
     public init(
         manualSwitchEligibility: AccountSwitchEligibility,
         automaticSwitchEligibility: AccountSwitchEligibility,
-        rowMessages: [AccountRowMessage]
+        rowMessages: [AccountRowMessage],
+        requiresLogin: Bool = false
     ) {
         self.manualSwitchEligibility = manualSwitchEligibility
         self.automaticSwitchEligibility = automaticSwitchEligibility
         self.rowMessages = Array(rowMessages.prefix(2))
+        self.requiresLogin = requiresLogin
     }
 }
 
@@ -133,7 +138,8 @@ public enum AccountSessionPolicy {
             return AccountSessionEvaluation(
                 manualSwitchEligibility: .blocked(reason: reason),
                 automaticSwitchEligibility: .blocked(reason: reason),
-                rowMessages: [message]
+                rowMessages: [message],
+                requiresLogin: true
             )
         }
 
@@ -146,7 +152,8 @@ public enum AccountSessionPolicy {
             return AccountSessionEvaluation(
                 manualSwitchEligibility: .blocked(reason: blocker),
                 automaticSwitchEligibility: .blocked(reason: blocker),
-                rowMessages: [message]
+                rowMessages: [message],
+                requiresLogin: true
             )
         }
 
@@ -163,7 +170,8 @@ public enum AccountSessionPolicy {
                         wasPreviouslyLinked: wasPreviouslyLinked,
                         reason: "No captured OAuth credentials are available for this account."
                     )
-                ]
+                ],
+                requiresLogin: true
             )
         }
 

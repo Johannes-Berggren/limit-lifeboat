@@ -124,7 +124,7 @@ struct MenuRootView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ApplicationVariant.current.displayName)
                         .font(.system(size: 17, weight: .semibold))
-                    Text("LLM usage · \(headerDetail(now: context.date))")
+                    Text("This Mac · \(headerDetail(now: context.date))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .contentTransition(.opacity)
@@ -133,6 +133,17 @@ struct MenuRootView: View {
             }
 
             Spacer()
+
+            if let reader = MacUsageReader.installed {
+                Button {
+                    MacUsageWindow.shared.show(reader: reader)
+                } label: {
+                    Label("Mac usage", systemImage: "desktopcomputer")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.borderless)
+                .help("View saved usage on a Mac connected to bb")
+            }
 
             if let version = updater.availableVersion {
                 Button {
@@ -254,9 +265,9 @@ struct MenuRootView: View {
             return "Not refreshed yet"
         }
         if abs(now.timeIntervalSince(latest)) < 30 {
-            return "Updated just now"
+            return "Latest reading just now"
         }
-        return "Updated \(latest.formatted(.relative(presentation: .named, unitsStyle: .wide)))"
+        return "Latest reading \(latest.formatted(.relative(presentation: .named, unitsStyle: .wide)))"
     }
 
     private func expansionBinding(for profile: AccountProfile) -> Binding<Bool> {
@@ -274,7 +285,9 @@ struct MenuRootView: View {
 
     private func providerSection(_ provider: Provider) -> some View {
         let providerProfiles = state.profiles.filter { $0.provider == provider }
-        let activeSnapshot = providerProfiles.first(where: \.isActiveCLI).flatMap { state.snapshots[$0.id] }
+        let activeSnapshot = providerProfiles.first(where: \.isActiveCLI).flatMap {
+            state.currentMenuSnapshot(for: $0, now: sessionPolicyNow)?.currentMenuReading(asOf: sessionPolicyNow)
+        }
         let activeAtRisk = activeSnapshot.map { $0.riskLevel == .warning || $0.riskLevel == .depleted } ?? false
         let cachedAdvisedID = activeAtRisk ? state.switchAdvice[provider]?.bestCandidateID : nil
         let advisedID = cachedAdvisedID.flatMap { candidateID in
@@ -612,8 +625,8 @@ struct AccountRowView: View {
         }
         .padding(DS.Spacing.cardPadding)
         .cardSurface(
-            tint: profile.isActiveCLI ? DS.accent : nil,
-            isEmphasized: profile.isActiveCLI,
+            tint: presentation.emphasizesDefault ? DS.accent : nil,
+            isEmphasized: presentation.emphasizesDefault,
             isHovered: isHovered
         )
         .onHover { isHovered = $0 }
@@ -643,7 +656,7 @@ struct AccountRowView: View {
             UsageHistoryChartView(
                 profile: profile,
                 records: historyRecords(),
-                currentWindows: snapshot?.orderedDisplayWindows ?? []
+                currentWindows: presentation.gauges.visible
             )
         }
     }
@@ -664,8 +677,8 @@ struct AccountRowView: View {
                     .layoutPriority(1)
 
                 if profile.isActiveCLI {
-                    Badge(text: "Active", color: DS.accent)
-                        .help("This account is the current terminal login")
+                    Badge(text: "CLI default", color: presentation.emphasizesDefault ? DS.accent : .secondary)
+                        .help("Selected for new terminal sessions on this Mac. Sign-in may still be required.")
                 }
 
                 if priorityCount > 1 {
@@ -828,9 +841,16 @@ struct AccountRowView: View {
             }
             .transition(.opacity.combined(with: .move(edge: .top)))
         } else {
-            Label("Usage unavailable", systemImage: "gauge.with.dots.needle.33percent")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            if let last = snapshot?.lastRefreshed, presentation.riskLevel == .stale, !presentation.rowMessages.isEmpty {
+                Label("No current usage · Last read \(last.formatted(.relative(presentation: .named)))",
+                      systemImage: "clock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label("Usage unavailable", systemImage: "gauge.with.dots.needle.33percent")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
         }
     }
 
