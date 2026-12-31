@@ -155,8 +155,28 @@ the source Mac. The viewer keeps account display fields in memory, clears
 readings on connection errors and has no controls for signing in or switching.
 Two memberships with the same address stay separate.
 
-**Using Claude Code from the other Mac.** Open a bb terminal on the Mac
-where the project and Claude login live. You can also use Anthropic’s
+### Continue a live Claude Code session
+
+1. Start Claude in a **thread terminal** in bb on the Mac with the project
+   and working login. Leave the terminal running and the Mac online.
+2. From another Mac connected to the same bb account, open the same thread
+   and press **⌘⇧Enter** (the default terminal shortcut). Select the existing
+   terminal by name. The working directory, files and login stay on the
+   first Mac. You share one prompt, so type on one Mac at a time.
+3. Optionally, in **Mac usage**, select the host Mac, choose **Link a running
+   bb terminal…** and paste its ID from `bb terminal list --thread <thread-id> --json`.
+   The standalone script also accepts `<host-id> --session <terminal-id>`.
+
+**Open thread** checks the terminal again before asking bb to navigate.
+This can change the focused thread in **all connected bb windows**. Use
+**Copy reference** if you prefer to navigate yourself. You still select
+the terminal in bb. The shortcut never sends keystrokes, reads terminal
+output or starts another process in that thread. It stores only the Mac,
+thread and terminal IDs and start time in local preferences. **Unlink**
+removes the shortcut and leaves the terminal running. If the session ends,
+link a new terminal explicitly.
+
+You can also use Anthropic’s
 [Remote Control](https://code.claude.com/docs/en/remote-control) with the
 same account and organization. For projects running locally, use Claude’s
 [own sign-in for each account](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
