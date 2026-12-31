@@ -118,7 +118,7 @@ private struct MacUsageView: View {
 
 /// The shortcut is independent of the usage report. An expired local login
 /// or missing usage plugin doesn't stop bb from opening a running session.
-private struct MacSessionShortcut: View {
+struct MacSessionShortcut: View {
     let reader: MacUsageReader
     let host: String
     let initialTerminal: String?
@@ -182,7 +182,7 @@ private struct MacSessionShortcut: View {
                               systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).font(.callout)
                     }
                 }
-                Text("Opens the thread in connected bb windows. Press ⌘⇧Enter there and choose this terminal.")
+                Text("Opens the thread in connected bb windows. Press ⌘⇧Enter and select \(terminal.title).")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if state.editing {
                 HStack {
@@ -293,13 +293,39 @@ private struct MacReportView: View {
     }
 
     var body: some View {
+        MacReportContents(machine: machine, report: state.report, failed: state.failed)
+            .task {
+                while !Task.isCancelled {
+                    do {
+                        let result = try await reader.report(for: machine)
+                        guard !Task.isCancelled else { return }
+                        state.report = result
+                        state.failed = false
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        state.report = nil
+                        state.failed = true
+                    }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+    }
+}
+
+struct MacReportContents: View {
+    let machine: UsageMac
+    let report: MacUsageReport?
+    let failed: Bool
+    var localShortcut: ((MacUsageReport.Account) -> (() -> Void)?)? = nil
+
+    var body: some View {
         Group {
-            if state.failed {
+            if failed {
                 ContentUnavailableView("Usage unavailable", systemImage: "wifi.slash",
                     description: Text("Check the connection to \(machine.name) and the Lifeboat plugin in bb. Retrying every minute."))
-            } else if let report = state.report {
+            } else if let report {
                 TimelineView(.periodic(from: .now, by: 15)) { context in
-                    if context.date.timeIntervalSince(report.status.generatedAt) > 120 {
+                    if !report.isCurrent(at: context.date) {
                         ContentUnavailableView("Waiting for this Mac", systemImage: "clock")
                     } else {
                         accounts(report, now: context.date)
@@ -307,21 +333,6 @@ private struct MacReportView: View {
                 }
             } else {
                 ProgressView("Reading saved usage…")
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                do {
-                    let result = try await reader.report(for: machine)
-                    guard !Task.isCancelled else { return }
-                    state.report = result
-                    state.failed = false
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    state.report = nil
-                    state.failed = true
-                }
-                try? await Task.sleep(for: .seconds(60))
             }
         }
     }
@@ -345,7 +356,7 @@ private struct MacReportView: View {
                                 .foregroundStyle(Color(nsColor: .systemBlue))
                         }
                         ForEach(rows) { account in
-                            MacAccountRow(account: account, now: now)
+                            MacAccountRow(account: account, now: now, openHere: localShortcut?(account))
                         }
                     }
                 }
@@ -361,6 +372,7 @@ private struct MacReportView: View {
 private struct MacAccountRow: View {
     let account: MacUsageReport.Account
     let now: Date
+    let openHere: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -373,6 +385,14 @@ private struct MacAccountRow: View {
                         .background(Color(nsColor: .systemBlue).opacity(0.12), in: Capsule())
                 }
                 Spacer()
+                if let openHere {
+                    Button(action: openHere) {
+                        Label("Open locally", systemImage: "terminal")
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Open your pinned shortcut in Terminal on this Mac. Check the membership before starting.")
+                }
                 if let date = account.reading?.lastRefreshed {
                     Text("Read \(date.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
                 }

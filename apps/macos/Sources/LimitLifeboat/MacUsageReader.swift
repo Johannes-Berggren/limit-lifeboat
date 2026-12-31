@@ -62,17 +62,22 @@ struct MacUsageReport: Decodable {
         let label: String
         let usedPercent: Int
         let resetsAt: Date?
+        var kind: String? = nil
     }
 
     let host: String
     let status: Status
+
+    func isCurrent(at now: Date) -> Bool {
+        abs(now.timeIntervalSince(status.generatedAt)) <= 120
+    }
 
     static func decode(_ data: Data, for machine: UsageMac, now: Date) throws -> Self {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let report = try decoder.decode(Self.self, from: data)
         guard report.host == machine.name, report.status.schema == 2,
-              abs(now.timeIntervalSince(report.status.generatedAt)) <= 120,
+              report.isCurrent(at: now),
               Set(report.status.accounts.map(\.id)).count == report.status.accounts.count
         else { throw MacUsageReader.Failure.invalidReport }
         return report
@@ -86,9 +91,11 @@ struct UsageMac: Decodable, Identifiable, Hashable {
     let os: OS?
 
     static func available(in data: Data) throws -> [Self] {
-        try JSONDecoder().decode([Self].self, from: data).filter {
-            $0.os?.family == "macos" && $0.id.hasPrefix("host_") && !$0.name.isEmpty
+        let machines = try JSONDecoder().decode([Self].self, from: data).filter {
+            $0.os?.family == "macos" && MacSessionLink.validID($0.id, prefix: "host_") && !$0.name.isEmpty
         }
+        guard Set(machines.map(\.id)).count == machines.count else { throw MacUsageReader.Failure.invalidReport }
+        return machines
     }
 }
 
@@ -216,6 +223,9 @@ struct MacSessionPair: Codable, Equatable {
 struct MacUsageReader: Sendable {
     enum Failure: Error { case unavailable, invalidReport }
     let executable: URL
+    /// Only set for an explicitly selected, locally enrolled bb connection.
+    /// bb resolves its own credentials. No changes to the app's environment.
+    var dataDirectory: URL? = nil
 
     static var installed: Self? {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -224,7 +234,7 @@ struct MacUsageReader: Sendable {
             URL(fileURLWithPath: "/opt/homebrew/bin/bb"),
             URL(fileURLWithPath: "/usr/local/bin/bb")
         ]
-        return paths.first { FileManager.default.isExecutableFile(atPath: $0.path) }.map(Self.init)
+        return paths.first { FileManager.default.isExecutableFile(atPath: $0.path) }.map { Self(executable: $0) }
     }
 
     func machines() async throws -> [UsageMac] {
@@ -232,6 +242,7 @@ struct MacUsageReader: Sendable {
     }
 
     func report(for machine: UsageMac) async throws -> MacUsageReport {
+        guard MacSessionLink.validID(machine.id, prefix: "host_") else { throw Failure.invalidReport }
         let data = try await run(["lifeboat", "status", "--host", machine.id, "--json"])
         return try MacUsageReport.decode(data, for: machine, now: Date())
     }
@@ -273,6 +284,11 @@ struct MacUsageReader: Sendable {
                 let process = Process()
                 let pipe = Pipe()
                 process.executableURL = executable
+                if let dataDirectory {
+                    var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("BB_") }
+                    environment["BB_DATA_DIR"] = dataDirectory.path
+                    process.environment = environment
+                }
                 process.arguments = arguments
                 process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
                 process.standardInput = FileHandle.nullDevice
