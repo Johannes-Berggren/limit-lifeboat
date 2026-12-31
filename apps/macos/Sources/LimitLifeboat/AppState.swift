@@ -6908,28 +6908,31 @@ final class AppState: ObservableObject {
                 return false
             }
         }
-        let command = terminalLoginCommand(
-            for: profile.provider,
-            hasExistingSession: hasExistingSession,
-            exitWhenDone: false,
-            executablePath: executablePath
-        )
-        let launchedCommand = terminalLoginCommand(
-            for: profile.provider,
-            hasExistingSession: hasExistingSession,
-            exitWhenDone: true,
-            executablePath: executablePath
+        let prefix = TerminalCommandLauncher.loginPathExport(executablePath: executablePath)
+        let command = prefix + profile.provider.terminalLoginCommand(hasExistingSession: hasExistingSession)
+        let launchedCommand = prefix + profile.provider.terminalLoginCommand(
+            hasExistingSession: hasExistingSession, exitWhenDone: true
         )
         let linkNote = activate
             ? "The account links automatically after login."
             : "It is updated without switching your active account."
+        let hint = LocalClaudeLogin(email: profile.provider == .claude ? profile.identity?.email : nil)
+        var instruction = "Finish signing in in Terminal or your browser."
+        if let email = hint.email, profiles.contains(where: {
+            $0.id != profile.id && $0.provider == .claude && $0.identity?.email?.lowercased() == email.lowercased()
+        }) {
+            let membership = LocalClaudeLogin.membershipNote(
+                label: profile.label, plan: profile.planLabel, organization: profile.identity?.organization
+            )
+            instruction = "Several memberships use this email. Choose \(membership) in Claude."
+        }
 
-        // Preferred path: drive Terminal via AppleScript (reuses a window when
-        // the user has granted Automation permission).
-        let appleScriptError = terminalLauncher.runViaAutomation(launchedCommand)
-        if appleScriptError == nil {
+        // Keep the email out of shell history and the clipboard. If a private
+        // script can't be created, the generic login remains available.
+        let hinted = hint.prefilledCommand.map { terminalLauncher.runViaCommandFile(prefix + $0) } ?? false
+        if hinted || terminalLauncher.runViaAutomation(launchedCommand) == nil {
             statusMessage = "Started login for \(profile.label). \(linkNote)"
-            setConnectionStage(for: profile.provider, stage: .waiting, detail: "Finish signing in in Terminal or your browser. \(linkNote)")
+            setConnectionStage(for: profile.provider, stage: .waiting, detail: "\(instruction) \(linkNote)")
             watchForCompletedLogin(profileID: profile.id, provider: profile.provider, initialBaseline: initialBaseline, initialMetadataStamp: initialMetadataStamp, activateAfterLogin: activate, previousActiveID: previousActiveID)
             return true
         }
@@ -6941,7 +6944,7 @@ final class AppState: ObservableObject {
         // Apple Events permission.
         if terminalLauncher.runViaCommandFile(launchedCommand) {
             statusMessage = "Opened Terminal to log in \(profile.label). \(linkNote)"
-            setConnectionStage(for: profile.provider, stage: .waiting, detail: "Finish signing in in Terminal or your browser. \(linkNote)")
+            setConnectionStage(for: profile.provider, stage: .waiting, detail: "\(instruction) \(linkNote)")
             watchForCompletedLogin(profileID: profile.id, provider: profile.provider, initialBaseline: initialBaseline, initialMetadataStamp: initialMetadataStamp, activateAfterLogin: activate, previousActiveID: previousActiveID)
             return true
         }
@@ -6955,31 +6958,6 @@ final class AppState: ObservableObject {
         terminalLauncher.open()
         watchForCompletedLogin(profileID: profile.id, provider: profile.provider, initialBaseline: initialBaseline, initialMetadataStamp: initialMetadataStamp, activateAfterLogin: activate, previousActiveID: previousActiveID)
         return true
-    }
-
-    /// Builds the CLI login command, prefixed with a PATH export so the
-    /// executable resolves even when Terminal's default PATH does not include
-    /// it (e.g. codex provided by Conductor's bundle). Falls back to the bare
-    /// command name when the executable cannot be resolved.
-    private func terminalLoginCommand(
-        for provider: Provider,
-        hasExistingSession: Bool,
-        exitWhenDone: Bool,
-        executablePath: String?
-    ) -> String {
-        let base = provider.terminalLoginCommand(
-            hasExistingSession: hasExistingSession,
-            exitWhenDone: exitWhenDone
-        )
-        var pathDirs = ["$HOME/.npm-global/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        if let executablePath {
-            let dir = (executablePath as NSString).deletingLastPathComponent
-            if !dir.isEmpty {
-                pathDirs.insert(dir, at: 0)
-            }
-        }
-        let pathExport = "export PATH=\"\(pathDirs.joined(separator: ":")):$PATH\""
-        return "\(pathExport); \(base)"
     }
 
     private struct LoginFileMetadataStamp: Equatable {

@@ -117,6 +117,7 @@ accounts, usage limits, and keeping work and personal accounts separate.
   a reading is over 30 minutes old or the account needs a new login.
 - **CLI default** marks the account selected for new terminal sessions on
   this Mac. When it needs a new sign-in, choose **Log In** or **Renew**.
+  Claude can [prefill the email for saved memberships](docs/cli.md#sign-in-for-local-files).
   You can [view another Mac’s usage through bb](docs/cli.md#view-usage-on-another-mac)
   or [continue a live Claude Code session](docs/cli.md#continue-a-live-claude-code-session)
   without changing the local selection.

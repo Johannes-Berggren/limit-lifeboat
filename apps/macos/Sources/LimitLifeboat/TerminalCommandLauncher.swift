@@ -19,14 +19,23 @@ final class TerminalCommandLauncher {
         workspace.openApplication(at: terminalURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
+    /// Let Terminal find the CLI resolved by the app, including paths with
+    /// spaces or shell metacharacters. Only the fixed suffix expands variables.
+    static func loginPathExport(executablePath: String?) -> String {
+        let suffix = #""$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; "#
+        guard let path = executablePath, path.hasPrefix("/"), !path.contains(":"),
+              path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else {
+            return "export PATH=" + suffix
+        }
+        let directory = (path as NSString).deletingLastPathComponent
+        let quoted = directory.replacingOccurrences(of: "'", with: "'\\''")
+        return "export PATH='\(quoted)':" + suffix
+    }
+
     /// Returns nil on success or a user-facing explanation on failure.
     ///
-    /// - Important: `command` MUST be a compile-time constant (currently only
-    ///   `Provider.loginCommand` plus a fixed PATH export). The escaping below
-    ///   only handles `\` and `"`; routing an account label, email, or any
-    ///   file-derived string in here would be an AppleScript/command injection
-    ///   vector. Do not pass untrusted input without escaping every AppleScript
-    ///   metacharacter first.
+    /// Only pass a generic login command and a shell-quoted PATH. Never pass
+    /// an account label or email here. Terminal can retain this in history.
     func runViaAutomation(_ command: String) -> String? {
         let escaped = command
             .replacingOccurrences(of: "\\", with: "\\\\")
@@ -52,16 +61,31 @@ final class TerminalCommandLauncher {
         return "Could not drive Terminal to run the login command."
     }
 
-    /// Automation-free fallback: opens a temporary executable `.command` file.
-    func runViaCommandFile(_ command: String) -> Bool {
+    /// Terminal executes the script by path. Remove it before starting the
+    /// CLI, even if login is later cancelled or left waiting for the browser.
+    func prepareCommandFile(_ command: String) throws -> URL {
         let scriptURL = fileManager.temporaryDirectory
             .appendingPathComponent("limit-lifeboat-login-\(UUID().uuidString).command")
-        let contents = "#!/bin/zsh\n\(command)\n"
+        let contents = "#!/bin/zsh\n[[ \"$0\" == */limit-lifeboat-login-*.command ]] && /bin/rm -f -- \"$0\"\n\(command)\n"
+        let descriptor = Darwin.open(scriptURL.path, O_CREAT | O_EXCL | O_WRONLY, 0o700)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try contents.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+            try file.write(contentsOf: Data(contents.utf8))
+            try file.close()
+            return scriptURL
         } catch {
-            return false
+            try? fileManager.removeItem(at: scriptURL)
+            throw error
+        }
+    }
+
+    /// Automation-free launch for hinted logins and fallback for generic ones.
+    func runViaCommandFile(_ command: String) -> Bool {
+        guard let scriptURL = try? prepareCommandFile(command) else { return false }
+        // Also expire an unopened file if Terminal refuses or never launches.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+            try? FileManager.default.removeItem(at: scriptURL)
         }
 
         let configuration = NSWorkspace.OpenConfiguration()

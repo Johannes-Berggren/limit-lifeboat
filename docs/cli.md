@@ -182,6 +182,35 @@ same account and organization. For projects running locally, use Claude’s
 [own sign-in for each account](https://code.claude.com/docs/en/authentication#log-in-with-multiple-accounts).
 The viewer never transfers [Claude session credentials](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use).
 
+### Sign in for local files
+
+For a project on the laptop, choose **Log In** or **Renew** on the saved
+Claude account in Limit Lifeboat. With a known address and a compatible
+Claude Code CLI, Lifeboat prefills the email in Claude’s official login.
+If the address has multiple memberships, check the plan and organization
+before approving. The address is a hint. The app still checks the identity
+returned by the CLI. To renew an inactive account and keep the current
+default, use **… → Log In via Terminal** when available.
+
+An optional, standalone Terminal shortcut works with the signed app in
+`/Applications` and Claude Code in `~/.local/bin`, `/opt/homebrew/bin` or
+`/usr/local/bin`. Build it from the repository root with Xcode Command Line Tools.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+swiftc -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+  apps/macos/Sources/LimitLifeboat/{DistributionIdentity,LocalClaudeLogin}.swift \
+  apps/macos/scripts/ClaudeLoginMain.swift -o "$HOME/.local/bin/lifeboat-login"
+```
+
+- `lifeboat-login --list` shows this Mac’s saved Claude memberships and last
+  reported sign-in issues. It reads the installed CLI’s local list only.
+- Run `lifeboat-login` in a local terminal and choose a number. Return cancels.
+  Completing Claude’s browser login sets that account as the local default
+  for new sessions. The running app detects the login on its next refresh.
+  The shortcut has no remote mode and cannot renew an inactive account
+  without changing the default.
+
 ## `history --json [--days N]`
 
 Saved-account usage history. `N` is 1 to 30, default 7. The app keeps 30 days.

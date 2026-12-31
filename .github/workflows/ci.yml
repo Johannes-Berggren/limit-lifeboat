@@ -48,6 +48,22 @@ jobs:
         env:
           REQUIRE_RELAY_TEST: "1"
         run: swift test --package-path apps/macos --disable-keychain
+      - name: Build standalone Mac shortcuts and check the interactive login guard
+        working-directory: apps/macos
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$(uname -m)-apple-macos14.0"
+          swiftc -parse-as-library -target "$target" \
+            Sources/LimitLifeboat/{MacUsageReader,MacUsageWindow}.swift scripts/MacUsageMain.swift \
+            -o "$RUNNER_TEMP/lifeboat-macs"
+          swiftc -parse-as-library -target "$target" \
+            Sources/LimitLifeboat/{DistributionIdentity,LocalClaudeLogin}.swift scripts/ClaudeLoginMain.swift \
+            -o "$RUNNER_TEMP/lifeboat-login"
+          result=0
+          "$RUNNER_TEMP/lifeboat-login" </dev/null 2>"$RUNNER_TEMP/login-error" || result=$?
+          test "$result" = 1
+          grep -Fq 'interactive local terminal' "$RUNNER_TEMP/login-error"
       - name: Verify protected sample driver refuses unprovisioned access
         shell: bash
         run: |
