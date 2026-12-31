@@ -170,6 +170,31 @@ final class ScheduledRotationRecoveryPolicyTests: XCTestCase {
         )
     }
 
+    /// The installed app may hold the same single-use refresh token.
+    func testDevelopmentBuildNeverRenewsOnItsOwn() {
+        let policy = ScheduledRotationRecoveryPolicy(renewsIdleLogins: false)
+        func decide(_ error: ClaudeAccountUsageFetchError, dailyLimitApplies: Bool) -> ScheduledRotationRecoveryPolicy.Decision {
+            policy.decision(
+                after: error,
+                isActiveCLI: false,
+                accountIsLiveElsewhere: false,
+                previous: nil,
+                lastIdleRotation: nil,
+                dailyLimitApplies: dailyLimitApplies,
+                now: now
+            )
+        }
+
+        XCTAssertEqual(decide(.interactiveRefreshRequired, dailyLimitApplies: true), .skip)
+        // Opening the menu is not asking for it either.
+        XCTAssertEqual(decide(.interactiveRefreshRequired, dailyLimitApplies: false), .skip)
+        // A repair spends no token.
+        XCTAssertEqual(
+            decide(.credentialRepairRequired(ClaudeCredentialRepairRequiredError(reason: "journal")), dailyLimitApplies: true),
+            .attempt
+        )
+    }
+
     func testRepairIsNotHeldToTheDailyLimit() {
         // Finishing a rotation that already happened spends no token.
         XCTAssertEqual(
